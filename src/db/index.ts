@@ -155,6 +155,12 @@ export class PharmacyDB extends Dexie {
         await tx.table("drugs_v4").clear();
         await tx.table("sales_v4").clear();
       });
+
+    // v7 — clean up temporary v4 migration tables
+    this.version(7).stores({
+      drugs_v4: null,
+      sales_v4: null,
+    });
   }
 }
 
