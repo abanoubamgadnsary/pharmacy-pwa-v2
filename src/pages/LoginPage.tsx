@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Package, ArrowLeft } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
@@ -6,7 +6,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useLang } from '../contexts/LanguageContext';
 import { PinPad } from '../components/PinPad';
 import { isValidPin } from '../utils/permissions';
-import { checkRecoveryKey, resetPinWithRecoveryKey, hasRecoveryKey } from '../services/userService';
+import {
+  checkRecoveryKey,
+  resetPinWithRecoveryKey,
+  hasRecoveryKey,
+  RECOVERY_LOCK_ID,
+} from '../services/userService';
+import { getLockRemainingMs } from '../utils/loginThrottle';
 
 export const LoginPage: React.FC = () => {
   const { t, isRtl } = useLang();
@@ -27,6 +33,19 @@ export const LoginPage: React.FC = () => {
   const [forgotUserId, setForgotUserId] = useState<string | null>(null);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
 
+  // Lockout after repeated wrong attempts (per user, and one for recovery-key guesses)
+  const lockId = forgotMode ? RECOVERY_LOCK_ID : selectedId;
+  const [lockLeft, setLockLeft] = useState(0);
+  const refreshLock = (id: string | null) =>
+    setLockLeft(id ? Math.ceil(getLockRemainingMs(id) / 1000) : 0);
+
+  useEffect(() => { refreshLock(lockId); }, [lockId]);
+  useEffect(() => {
+    if (lockLeft <= 0) return;
+    const timer = setInterval(() => refreshLock(lockId), 1000);
+    return () => clearInterval(timer);
+  }, [lockLeft > 0, lockId]);
+
   const selectedUser = users?.find((u) => u.id === selectedId);
   const forgotUser = users?.find((u) => u.id === forgotUserId);
 
@@ -35,12 +54,18 @@ export const LoginPage: React.FC = () => {
       setError(t.loginInvalidPin);
       return;
     }
+    if (getLockRemainingMs(selectedId) > 0) {
+      refreshLock(selectedId);
+      setPin('');
+      return;
+    }
     setSubmitting(true);
     setError('');
     const ok = await login(selectedId, pin);
     if (!ok) {
       setError(t.loginWrongPin);
       setPin('');
+      refreshLock(selectedId); // may have just become locked
     }
     setSubmitting(false);
   };
@@ -64,6 +89,10 @@ export const LoginPage: React.FC = () => {
   };
 
   const verifyKey = async () => {
+    if (getLockRemainingMs(RECOVERY_LOCK_ID) > 0) {
+      refreshLock(RECOVERY_LOCK_ID);
+      return;
+    }
     setSubmitting(true);
     setError('');
     const ok = await checkRecoveryKey(recoveryInput);
@@ -77,6 +106,7 @@ export const LoginPage: React.FC = () => {
       }
     } else {
       setError(t.recoveryKeyInvalid);
+      refreshLock(RECOVERY_LOCK_ID);
     }
     setSubmitting(false);
   };
@@ -100,6 +130,8 @@ export const LoginPage: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  const shownError = lockLeft > 0 ? t.loginLocked(lockLeft) : error;
 
   // ── Forgot PIN UI ──────────────────────────────────────────────────────────
   if (forgotMode) {
@@ -143,11 +175,11 @@ export const LoginPage: React.FC = () => {
                   onKeyDown={(e) => { if (e.key === 'Enter' && recoveryInput.replace(/[\s-]/g, '').length >= 12) verifyKey(); }}
                 />
               </div>
-              {error && <p className="text-center text-sm text-rose-600 font-medium">{error}</p>}
+              {shownError && <p className="text-center text-sm text-rose-600 font-medium">{shownError}</p>}
               <button
                 type="button"
                 onClick={verifyKey}
-                disabled={submitting || recoveryInput.replace(/[\s-]/g, '').length < 12}
+                disabled={submitting || lockLeft > 0 || recoveryInput.replace(/[\s-]/g, '').length < 12}
                 className="primary-btn w-full py-3 disabled:opacity-50"
               >
                 {t.recoveryKeyVerify}
@@ -185,7 +217,7 @@ export const LoginPage: React.FC = () => {
                 onChange={setNewPin}
                 onSubmit={() => { if (isValidPin(newPin)) { setForgotStep('confirmPin'); setConfirmNewPin(''); setError(''); } }}
               />
-              {error && <p className="text-center text-sm text-rose-600 font-medium">{error}</p>}
+              {shownError && <p className="text-center text-sm text-rose-600 font-medium">{shownError}</p>}
               <button
                 type="button"
                 disabled={!isValidPin(newPin)}
@@ -204,7 +236,7 @@ export const LoginPage: React.FC = () => {
                 onSubmit={() => { if (isValidPin(confirmNewPin)) saveNewPin(); }}
                 disabled={submitting}
               />
-              {error && <p className="text-center text-sm text-rose-600 font-medium">{error}</p>}
+              {shownError && <p className="text-center text-sm text-rose-600 font-medium">{shownError}</p>}
               <button
                 type="button"
                 disabled={submitting || !isValidPin(confirmNewPin)}
@@ -283,16 +315,16 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <p className="text-sm text-center text-slate-600">{t.loginEnterPin}</p>
-            <PinPad value={pin} onChange={setPin} onSubmit={handleSubmit} disabled={submitting} />
+            <PinPad value={pin} onChange={setPin} onSubmit={handleSubmit} disabled={submitting || lockLeft > 0} />
 
-            {error && (
-              <p className="text-center text-sm text-rose-600 font-medium">{error}</p>
+            {shownError && (
+              <p className="text-center text-sm text-rose-600 font-medium">{shownError}</p>
             )}
 
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={submitting || !isValidPin(pin)}
+              disabled={submitting || lockLeft > 0 || !isValidPin(pin)}
               className="primary-btn w-full py-3 disabled:opacity-50"
             >
               {t.loginButton}

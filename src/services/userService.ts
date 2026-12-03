@@ -1,6 +1,7 @@
 import { db, AppUser, readyDb } from '../db';
 import { generateId } from '../utils/id';
-import { hashPin, verifyPin } from '../utils/pin';
+import { hashPin, isLegacyPinHash, verifyPin } from '../utils/pin';
+import { clearFailures, getLockRemainingMs, recordFailure } from '../utils/loginThrottle';
 import { isValidPin, UserRole } from '../utils/permissions';
 import {
   generateRecoveryKey,
@@ -51,10 +52,22 @@ export async function authenticateUser(
   pin: string,
 ): Promise<AppUser | null> {
   await readyDb();
+  if (getLockRemainingMs(userId) > 0) return null; // temporarily locked after repeated failures
   const user = await db.users.get(userId);
   if (!user || !user.active) return null;
   const ok = await verifyPin(userId, pin, user.pinHash);
-  return ok ? user : null;
+  if (!ok) {
+    recordFailure(userId);
+    return null;
+  }
+  clearFailures(userId);
+  if (isLegacyPinHash(user.pinHash)) {
+    // Upgrade an old SHA-256 hash to PBKDF2 now that we know the PIN.
+    const pinHash = await hashPin(userId, pin);
+    await db.users.update(userId, { pinHash });
+    return { ...user, pinHash };
+  }
+  return user;
 }
 
 export async function updateUserPin(userId: string, pin: string): Promise<void> {
@@ -80,6 +93,8 @@ export async function setUserActive(userId: string, active: boolean): Promise<vo
 // ── Recovery key ──────────────────────────────────────────────────────────────
 
 const RECOVERY_KEY_SETTING = 'recovery_key_hash';
+/** Id used by the sign-in lockout for recovery-key guesses. */
+export const RECOVERY_LOCK_ID = 'recovery';
 
 /** Generate a new recovery key, store its hash, and return the plain key (show once). */
 export async function createRecoveryKey(): Promise<string> {
@@ -100,9 +115,13 @@ export async function hasRecoveryKey(): Promise<boolean> {
 /** Verify the user-entered recovery key against the stored hash. */
 export async function checkRecoveryKey(inputKey: string): Promise<boolean> {
   await readyDb();
+  if (getLockRemainingMs(RECOVERY_LOCK_ID) > 0) return false;
   const row = await db.settings.get(RECOVERY_KEY_SETTING);
   if (!row?.value) return false;
-  return verifyRecoveryKey(inputKey, row.value);
+  const ok = await verifyRecoveryKey(inputKey, row.value);
+  if (ok) clearFailures(RECOVERY_LOCK_ID);
+  else recordFailure(RECOVERY_LOCK_ID);
+  return ok;
 }
 
 /** Reset a user's PIN using the recovery key (verifies key first). */

@@ -3,7 +3,8 @@ import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { Save, ArrowRight, Sparkles, Camera } from "lucide-react";
 import { CatalogSearch } from "../components/CatalogSearch";
 import { BarcodeScanner } from "../components/BarcodeScanner";
-import { addDrug, updateDrug, getDrugById } from "../utils/dbOperations";
+import { addDrug, updateDrug, getDrugById, findOtherDrugWithBarcode } from "../utils/dbOperations";
+import { parseExpiryDate } from "../utils/expiry";
 import { lookupCatalogByBarcode } from "../services/catalogLoader";
 import { DrugCatalog } from "../db";
 import { useLang } from "../contexts/LanguageContext";
@@ -50,6 +51,7 @@ export const DrugFormPage: React.FC = () => {
   });
   const [errors, setErrors] = useState<Partial<FormState>>({});
   const [stripPriceManual, setStripPriceManual] = useState(false);
+  const [originalBarcode, setOriginalBarcode] = useState("");
   const [flash, setFlash] = useState("");
   const [flashErr, setFlashErr] = useState("");
   const [catalogFilled, setCatalogFilled] = useState(false);
@@ -74,6 +76,7 @@ export const DrugFormPage: React.FC = () => {
   const loadDrug = async (drugId: string) => {
     const drug = await getDrugById(drugId);
     if (drug) {
+      setOriginalBarcode(drug.barcode);
       const priceStr = drug.price.toString();
       const spbStr = (drug.stripsPerBox ?? 1).toString();
       const autoPrice = calcStripPrice(priceStr, spbStr);
@@ -167,6 +170,7 @@ export const DrugFormPage: React.FC = () => {
     }
     if (form.stock === "" || +form.stock < 0) e.stock = t.required;
     if (!form.expiryDate) e.expiryDate = t.required;
+    else if (parseExpiryDate(form.expiryDate) === null) e.expiryDate = t.expiryInvalid;
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -188,6 +192,13 @@ export const DrugFormPage: React.FC = () => {
       expiryDate: form.expiryDate,
     };
     try {
+      // Block a second drug with the same barcode (but let an untouched legacy duplicate be edited).
+      if (!isEdit || payload.barcode !== originalBarcode) {
+        if (await findOtherDrugWithBarcode(payload.barcode, id)) {
+          setErrors({ barcode: t.barcodeExists });
+          return;
+        }
+      }
       isEdit && id ? await updateDrug(id, payload) : await addDrug(payload);
       setFlash(isEdit ? t.saveSuccess : t.addSuccess);
       setTimeout(() => navigate("/management"), 1200);

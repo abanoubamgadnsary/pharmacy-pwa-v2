@@ -34,6 +34,12 @@ export function daysUntilExpiry(value: string, now = new Date()): number | null 
   return Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
+/** True once the last valid day (month-end for MM/YYYY) has passed. No/invalid date = not expired. */
+export function isExpired(value: string, now: Date = new Date()): boolean {
+  const days = daysUntilExpiry(value, now);
+  return days !== null && days < 0;
+}
+
 export function getExpiryUrgency(days: number | null): ExpiryUrgency {
   if (days === null) return 'ok';
   if (days < 0) return 'expired';

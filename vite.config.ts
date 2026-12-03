@@ -6,8 +6,10 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['pharmacy-icon.svg', 'mask-icon.svg'],
+      // 'prompt': a new version is applied only when the user taps "Update" (see UpdatePrompt),
+      // so an automatic reload can never wipe a half-built cart.
+      registerType: 'prompt',
+      includeAssets: ['pharmacy-icon.svg', 'mask-icon.svg', 'apple-touch-icon.png'],
       devOptions: {
         enabled: false,
       },
@@ -23,22 +25,18 @@ export default defineConfig({
         background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait',
+        // PNG icons are required for installability on Android and for iOS home-screen icons.
         icons: [
-          {
-            src: 'pharmacy-icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml'
-          },
-          {
-            src: 'mask-icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'maskable'
-          }
+          { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'pharmacy-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // The bundled drug catalog is precached so it is available offline right after install.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}', 'catalog/*.bin'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -7,7 +7,8 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { useLang } from '../contexts/LanguageContext';
-import { getReorderLines, buildReorderCsv } from '../utils/restock';
+import { getReorderLines, buildReorderCsv, formatBoxes } from '../utils/restock';
+import { formatStockDisplay, stockInBoxes } from '../utils/units';
 import { format } from 'date-fns';
 
 type Filter = 'all' | 'out';
@@ -59,7 +60,7 @@ export const RestockPage: React.FC = () => {
     const rows = exportLines
       .map(
         ({ drug, orderQty: qty }) =>
-          `<tr><td>${drug.name}</td><td>${drug.company}</td><td>${drug.barcode}</td><td>${drug.stock}</td><td><b>${qty}</b></td></tr>`,
+          `<tr><td>${drug.name}</td><td>${drug.company}</td><td>${drug.barcode}</td><td>${formatBoxes(stockInBoxes(drug))}</td><td><b>${qty}</b></td></tr>`,
       )
       .join('');
     const html = `<!DOCTYPE html><html dir="${isRtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
@@ -201,7 +202,11 @@ export const RestockPage: React.FC = () => {
                   <td className="font-mono text-xs text-slate-500">{drug.barcode}</td>
                   <td>
                     <span className={`font-bold ${currentStock === 0 ? 'text-rose-600' : 'text-amber-600'}`}>
-                      {currentStock}
+                      {formatStockDisplay(drug, {
+                        box: t.saleUnitBox,
+                        strip: t.saleUnitStrip,
+                        stripsWord: t.stripsWord,
+                      })}
                     </span>
                   </td>
                   <td className="text-slate-500">{suggestedQty}</td>

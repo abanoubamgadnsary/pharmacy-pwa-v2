@@ -1,4 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { isLowStock } from '../utils/units';
+import { daysUntilExpiry } from '../utils/expiry';
+import { BackupReminder } from './BackupReminder';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -158,12 +161,13 @@ export const Layout: React.FC = () => {
     ).slice(0, 6);
   }, [drugs, searchQuery]);
 
-  const lowStock = useMemo(() => drugs.filter(d => d.stock > 0 && d.stock <= 10), [drugs]);
+  const lowStock = useMemo(() => drugs.filter(d => d.stock > 0 && isLowStock(d)), [drugs]);
   const outOfStock = useMemo(() => drugs.filter(d => d.stock === 0), [drugs]);
-  const expiringSoon = useMemo(() => {
-    const limit = new Date(); limit.setDate(limit.getDate() + 30);
-    return drugs.filter(d => { const e = new Date(d.expiryDate); return e >= new Date() && e <= limit; });
-  }, [drugs]);
+  const expiringSoon = useMemo(
+    // daysUntilExpiry understands MM/YYYY (valid through month-end); new Date("12/2026") would not.
+    () => drugs.filter(d => { const n = daysUntilExpiry(d.expiryDate); return n !== null && n >= 0 && n <= 30; }),
+    [drugs],
+  );
   const alertCount = lowStock.length + outOfStock.length + expiringSoon.length;
 
   const selectDrug = (drug: Drug) => {
@@ -656,6 +660,7 @@ export const Layout: React.FC = () => {
 
         {/* ── Page Content ── */}
         <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8">
+          {isManager && <BackupReminder />}
           <Outlet />
         </main>
 

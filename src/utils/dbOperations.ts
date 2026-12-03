@@ -1,7 +1,12 @@
 import { db, Drug, Sale } from "../db";
 import { ensureStringId, generateId } from "./id";
-import { daysUntilExpiry, parseExpiryDate } from "./expiry";
-import { getStripsPerBox, type SaleUnit } from "./units";
+import { daysUntilExpiry, isExpired, parseExpiryDate } from "./expiry";
+import {
+  DEFAULT_LOW_STOCK_BOXES,
+  getStripsPerBox,
+  isLowStock,
+  type SaleUnit,
+} from "./units";
 
 export { generateId };
 
@@ -41,8 +46,9 @@ export const searchDrugs = async (query: string): Promise<Drug[]> => {
 
 export const getAllDrugs = async () => db.drugs.toArray();
 
-export const getLowStockDrugs = async (threshold = 10) =>
-  db.drugs.where("stock").belowOrEqual(threshold).toArray();
+/** Drugs at or below `thresholdBoxes` boxes (stock is stored in strips). */
+export const getLowStockDrugs = async (thresholdBoxes = DEFAULT_LOW_STOCK_BOXES) =>
+  (await db.drugs.toArray()).filter((d) => isLowStock(d, thresholdBoxes));
 
 export const getExpiringSoonDrugs = async (daysAhead = 30): Promise<Drug[]> => {
   const all = await db.drugs.toArray();
@@ -96,6 +102,7 @@ export const recordSales = async (lines: SaleLineInput[]): Promise<void> => {
     for (const line of lines) {
       const drug = await db.drugs.get(line.drugId);
       if (!drug) throw new Error("Drug not found");
+      if (isExpired(drug.expiryDate, soldAt)) throw new Error(`Drug expired: ${drug.name}`);
 
       const spb = line.stripsPerBox ?? getStripsPerBox(drug);
       const saleUnit = line.saleUnit ?? "box";
@@ -140,6 +147,15 @@ export const recordSale = async (
   recordSales([
     { drugId, drugName, quantity, unitPrice, saleUnit: opts?.saleUnit, stripsPerBox: opts?.stripsPerBox },
   ]);
+
+/** Another drug (not `excludeId`) that already uses this barcode, if any. */
+export const findOtherDrugWithBarcode = async (barcode: string, excludeId?: string) => {
+  const code = barcode.trim();
+  if (!code) return undefined;
+  return (await db.drugs.where("barcode").equals(code).toArray()).find(
+    (d) => d.id !== excludeId,
+  );
+};
 
 export const getAllSales = async () =>
   db.sales.orderBy("soldAt").reverse().toArray();

@@ -77,3 +77,23 @@ export function maxStripsGivenBoxes(drug: Drug, boxQty: number): number {
 export function totalStripsRequested(boxQty: number, stripQty: number, drug: Drug): number {
   return boxQty * getStripsPerBox(drug) + stripQty;
 }
+
+/**
+ * Stock is stored in STRIPS (the smallest sellable unit). Re-ordering and the
+ * "low stock" alert work in BOXES, because boxes are what the supplier sends.
+ * For a drug with stripsPerBox = 1, a box and a strip are the same thing.
+ */
+export const DEFAULT_LOW_STOCK_BOXES = 10;
+
+export function stockInBoxes(drug: Drug): number {
+  return drug.stock / getStripsPerBox(drug);
+}
+
+/** True when stock is at or below `thresholdBoxes` boxes (out of stock counts as low). */
+export function isLowStock(
+  drug: Drug,
+  thresholdBoxes: number = DEFAULT_LOW_STOCK_BOXES,
+): boolean {
+  // Compared in strips (integers) so 2.5 boxes never suffers float rounding.
+  return drug.stock <= thresholdBoxes * getStripsPerBox(drug);
+}

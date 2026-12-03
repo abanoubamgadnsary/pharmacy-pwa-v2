@@ -1,4 +1,6 @@
 import React, { useState, useMemo } from 'react';
+import { markBackupDone } from '../utils/backupReminder';
+import { isLowStock } from '../utils/units';
 import { useNavigate }   from 'react-router-dom';
 import { Plus, Edit, Trash2, Download, Upload, AlertTriangle, Search } from 'lucide-react';
 import { useLiveQuery }  from 'dexie-react-hooks';
@@ -44,6 +46,7 @@ export const ManagementPage: React.FC = () => {
       a.download = `pharmacy-backup-${format(new Date(), 'yyyy-MM-dd')}.json`;
       a.click();
       URL.revokeObjectURL(url);
+      markBackupDone();
       setMessage({ type: 'success', text: t.exportSuccess });
       setTimeout(() => setMessage(null), 3000);
     } catch {
@@ -196,7 +199,7 @@ export const ManagementPage: React.FC = () => {
                   <p className="text-sm text-slate-500 truncate">{drug.activeIngredient}</p>
                   <div className="flex gap-4 mt-1 text-xs text-gray-500">
                     <span>{drug.company}</span>
-                    <span className={drug.stock <= 10 ? 'text-rose-600 font-semibold' : ''}>
+                    <span className={isLowStock(drug) ? 'text-rose-600 font-semibold' : ''}>
                       {t.stockShort}: {drug.stock}
                     </span>
                     <span className="font-mono text-slate-400">{drug.barcode}</span>

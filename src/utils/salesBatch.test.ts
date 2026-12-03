@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
 import { sampleDrugInput } from '../test/fixtures';
-import { addDrug, clearAllData, exportData, getAllSales, importData, recordSales } from './dbOperations';
+import { addDrug, clearAllData, exportData, findOtherDrugWithBarcode, getAllSales, importData, recordSales } from './dbOperations';
+import { isExpired } from './expiry';
 import { buildCsv, csvCell } from './csv';
 import { buildReorderCsv } from './restock';
 
@@ -79,5 +80,41 @@ describe('CSV', () => {
     );
     expect(csv.split('\r\n')[1]).toBe('"A, B",EIPICO,6281000000001,100,3');
     expect(buildCsv([['a', 1]])).toBe('a,1');
+  });
+});
+
+describe('expired drugs', () => {
+  it('knows month-end semantics: valid through the last day of the month', () => {
+    const now = new Date('2026-12-03');
+    expect(isExpired('12/2026', now)).toBe(false); // this month: still valid
+    expect(isExpired('11/2026', now)).toBe(true);
+    expect(isExpired('', now)).toBe(false); // no date recorded
+    expect(isExpired('2026-12-03', now)).toBe(false); // last valid day
+    expect(isExpired('2026-12-02', now)).toBe(true);
+  });
+
+  it('refuses to sell an expired drug and rolls the whole cart back', async () => {
+    const ok = await addDrug(sampleDrugInput({ barcode: 'OK', stock: 5 }));
+    const old = await addDrug(sampleDrugInput({ barcode: 'OLD', name: 'Old', stock: 5, expiryDate: '01/2020' }));
+
+    await expect(
+      recordSales([
+        { drugId: ok, drugName: 'OK', quantity: 1, unitPrice: 10, saleUnit: 'strip' },
+        { drugId: old, drugName: 'Old', quantity: 1, unitPrice: 10, saleUnit: 'strip' },
+      ]),
+    ).rejects.toThrow('Drug expired: Old');
+
+    expect((await db.drugs.get(ok))!.stock).toBe(5);
+    expect(await getAllSales()).toHaveLength(0);
+  });
+});
+
+describe('duplicate barcodes', () => {
+  it('finds another drug using the same barcode, ignoring the one being edited', async () => {
+    const id = await addDrug(sampleDrugInput({ barcode: 'DUP-1' }));
+    expect((await findOtherDrugWithBarcode('DUP-1'))?.id).toBe(id);
+    expect(await findOtherDrugWithBarcode('DUP-1', id)).toBeUndefined();
+    expect(await findOtherDrugWithBarcode('NOPE')).toBeUndefined();
+    expect(await findOtherDrugWithBarcode('  ')).toBeUndefined();
   });
 });

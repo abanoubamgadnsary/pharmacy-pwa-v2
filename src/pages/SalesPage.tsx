@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  Camera, Search, Minus, Plus, Trash2,
+  Camera, Search, Minus, Plus, Trash2, Pencil,
   ShoppingBag, BookOpen, X, Receipt,
   Loader2, CheckCircle, AlertTriangle,
 } from 'lucide-react';
@@ -10,6 +10,7 @@ import { ReceiptModal, CompletedReceipt } from '../components/ReceiptModal';
 import { ExpiryAlertsBanner } from '../components/ExpiryAlertsBanner';
 import { SaleUnitPicker, SalePick } from '../components/SaleUnitPicker';
 import { getDrugByBarcode, searchDrugs, recordSales, addDrug } from '../utils/dbOperations';
+import { isExpired, parseExpiryDate } from '../utils/expiry';
 import { lookupCatalogByBarcode }                              from '../services/catalogLoader';
 import { formatEgp }         from '../utils/format';
 import { Drug, DrugCatalog } from '../db';
@@ -17,6 +18,7 @@ import { useLang }           from '../contexts/LanguageContext';
 import { useAuth }           from '../contexts/AuthContext';
 import {
   getStripsPerBox,
+  isLowStock,
   maxSellQty,
   stripsToDeduct,
   SaleUnit,
@@ -37,6 +39,7 @@ type QuickAdd = {
   costPrice: string;
   stripsPerBox: string;
   expiryDate: string;
+  price: string;
 };
 
 export const SalesPage: React.FC = () => {
@@ -62,6 +65,7 @@ export const SalesPage: React.FC = () => {
   const [lookingUp,      setLookingUp]      = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CompletedReceipt | null>(null);
   const [unitPickerDrug, setUnitPickerDrug] = useState<Drug | null>(null);
+  const [editingCartDrugId, setEditingCartDrugId] = useState<string | null>(null);
 
   const showMsg = (type: Flash['type'], text: string) => {
     setFlash({ type, text });
@@ -77,6 +81,13 @@ export const SalesPage: React.FC = () => {
     setSearching(false);
   }, []);
 
+  /** Expired stock must never be sold: show why, and tell the caller to stop. */
+  const blockIfExpired = (drug: Drug): boolean => {
+    if (!isExpired(drug.expiryDate)) return false;
+    showMsg('error', t.drugExpiredCannotSell(drug.name));
+    return true;
+  };
+
   // ── Barcode scan ────────────────────────────────────────────────────────
   const handleBarcodeScan = async (barcode: string) => {
     setShowScanner(false);
@@ -85,8 +96,8 @@ export const SalesPage: React.FC = () => {
     // 1️⃣ Check pharmacy stock first (O(log n))
     const stockDrug = await getDrugByBarcode(barcode);
     if (stockDrug) {
-      setUnitPickerDrug(stockDrug);
       setLookingUp(false);
+      if (!blockIfExpired(stockDrug)) setUnitPickerDrug(stockDrug);
       return;
     }
 
@@ -99,7 +110,10 @@ export const SalesPage: React.FC = () => {
         showMsg('error', t.cashierNoAdd);
         return;
       }
-      setQuickAdd({ barcode, catalog: catDrug, stock: '', costPrice: '', stripsPerBox: '1', expiryDate: '' });
+      setQuickAdd({
+        barcode, catalog: catDrug, stock: '', costPrice: '', stripsPerBox: '1', expiryDate: '',
+        price: catDrug.price_egp > 0 ? String(catDrug.price_egp) : '',
+      });
       showMsg('info', t.catalogFoundQuickAdd(catDrug.commercial_name_en));
     } else if (isManager) {
       setScannedBarcode(barcode);
@@ -113,16 +127,23 @@ export const SalesPage: React.FC = () => {
   // ── Quick-add: save drug from catalog + add to cart ─────────────────────
   const handleQuickAddSave = async () => {
     if (!quickAdd) return;
+    const price = parseFloat(quickAdd.price);
+    const stock = parseInt(quickAdd.stock, 10);
+    // Same rules as the full drug form: a price, some stock and a real expiry date.
+    if (!(price > 0) || !(stock > 0) || parseExpiryDate(quickAdd.expiryDate) === null) {
+      showMsg('error', t.quickAddInvalid);
+      return;
+    }
     await addDrug({
       barcode:          quickAdd.barcode,
       name:             quickAdd.catalog.commercial_name_en,
       nameAr:           quickAdd.catalog.commercial_name_ar,
       activeIngredient: quickAdd.catalog.scientific_composition,
       company:          quickAdd.catalog.manufacturer,
-      price:            quickAdd.catalog.price_egp || 0,
+      price,
       costPrice:        parseFloat(quickAdd.costPrice) || 0,
       stripsPerBox:     Math.max(1, parseInt(quickAdd.stripsPerBox, 10) || 1),
-      stock:            parseInt(quickAdd.stock) || 0,
+      stock,
       expiryDate:       quickAdd.expiryDate,
     });
     const drug = await getDrugByBarcode(quickAdd.barcode);
@@ -154,7 +175,16 @@ export const SalesPage: React.FC = () => {
     setScannedBarcode('');
   };
 
-  const openUnitPicker = (drug: Drug) => setUnitPickerDrug(drug);
+  const openUnitPicker = (drug: Drug) => {
+    if (blockIfExpired(drug)) return;
+    setEditingCartDrugId(null);
+    setUnitPickerDrug(drug);
+  };
+
+  const openCartEdit = (drug: Drug) => {
+    setEditingCartDrugId(drug.id ?? null);
+    setUnitPickerDrug(drug);
+  };
 
   const addToCart = (drug: Drug, qty: number, saleUnit: SaleUnit, unitPrice: number) => {
     const lineKey = `${drug.id}:${saleUnit}`;
@@ -178,6 +208,24 @@ export const SalesPage: React.FC = () => {
 
   const handleUnitPickerConfirm = (items: SalePick[]) => {
     if (!unitPickerDrug) return;
+    if (editingCartDrugId) {
+      setCart((prev) => {
+        const rest = prev.filter((l) => l.drug.id !== editingCartDrugId);
+        const updated = items
+          .filter((item) => item.qty > 0)
+          .map((item) => ({
+            drug: unitPickerDrug,
+            qty: item.qty,
+            saleUnit: item.unit,
+            unitPrice: item.unitPrice,
+            lineKey: `${unitPickerDrug.id}:${item.unit}`,
+          }));
+        return [...rest, ...updated];
+      });
+      setEditingCartDrugId(null);
+      setUnitPickerDrug(null);
+      return;
+    }
     for (const item of items) {
       if (item.qty > 0) addToCart(unitPickerDrug, item.qty, item.unit, item.unitPrice);
     }
@@ -239,7 +287,15 @@ export const SalesPage: React.FC = () => {
       setCompletedReceipt({ lines: receiptLines, total, soldAt });
       showMsg('success', t.saleComplete(cart.length, formatEgp(total)));
       setCart([]);
-    } catch { showMsg('error', t.saleError); }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      showMsg(
+        'error',
+        msg.startsWith('Drug expired: ')
+          ? t.drugExpiredCannotSell(msg.slice('Drug expired: '.length))
+          : t.saleError,
+      );
+    }
     setCompleting(false);
   };
 
@@ -316,6 +372,17 @@ export const SalesPage: React.FC = () => {
                       </span>
                     )}
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1 text-end">
+                    {t.quickAddPrice}
+                  </label>
+                  <input type="number" min="0.01" step="0.01" placeholder="0"
+                    value={quickAdd.price}
+                    onChange={(e) => setQuickAdd((p) => p ? { ...p, price: e.target.value } : null)}
+                    className="field-input text-center"
+                  />
                 </div>
 
                 <div>
@@ -397,7 +464,7 @@ export const SalesPage: React.FC = () => {
                   <span>
                     <span className="block font-semibold text-slate-900 text-sm">{drug.name}</span>
                     {drug.nameAr && <span className="block text-xs text-slate-400">{drug.nameAr}</span>}
-                    <span className={`text-xs ${drug.stock <= 10 ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
+                    <span className={`text-xs ${isLowStock(drug) ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
                       {t.stockLabel}: {drug.stock}
                     </span>
                   </span>
@@ -448,10 +515,23 @@ export const SalesPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <button onClick={() => setCart((p) => p.filter((l) => l.lineKey !== lineKey))}
-                      className="text-slate-300 hover:text-rose-400 transition-colors">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openCartEdit(drug)}
+                        className="text-slate-300 hover:text-[#0d493a] transition-colors"
+                        title={t.editDrug}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCart((p) => p.filter((l) => l.lineKey !== lineKey))}
+                        className="text-slate-300 hover:text-rose-400 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                     <span className="text-sm font-bold text-emerald-600">
                       {formatEgp(unitPrice * qty)}
                     </span>
@@ -526,8 +606,22 @@ export const SalesPage: React.FC = () => {
       {unitPickerDrug && (
         <SaleUnitPicker
           drug={unitPickerDrug}
+          initialBoxQty={
+            editingCartDrugId
+              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'box')?.qty ?? 0)
+              : undefined
+          }
+          initialStripQty={
+            editingCartDrugId
+              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'strip')?.qty ?? 0)
+              : undefined
+          }
+          confirmLabel={editingCartDrugId ? t.saveChanges : undefined}
           onConfirm={handleUnitPickerConfirm}
-          onClose={() => setUnitPickerDrug(null)}
+          onClose={() => {
+            setEditingCartDrugId(null);
+            setUnitPickerDrug(null);
+          }}
         />
       )}
 
