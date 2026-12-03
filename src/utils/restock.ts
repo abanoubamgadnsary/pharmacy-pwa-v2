@@ -1,4 +1,5 @@
 import { Drug } from '../db';
+import { buildCsv } from './csv';
 
 export type ReorderLine = {
   drug: Drug;
@@ -35,9 +36,14 @@ export function buildReorderCsv(
   lines: Array<{ drug: Drug; orderQty: number }>,
   header: string,
 ): string {
-  const rows = lines.map(
-    ({ drug, orderQty }) =>
-      `${drug.name},${drug.company},${drug.barcode},${drug.stock},${orderQty}`,
+  const rows = buildCsv(
+    lines.map(({ drug, orderQty }) => [
+      drug.name,
+      drug.company,
+      drug.barcode,
+      drug.stock,
+      orderQty,
+    ]),
   );
-  return `${header}\n${rows.join('\n')}`;
+  return rows ? `${header}\r\n${rows}` : header;
 }

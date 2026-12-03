@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { downloadCsv } from '../utils/csv';
 import { Link } from 'react-router-dom';
 import {
   ClipboardList, Download, Printer, Search, PackageCheck, AlertTriangle,
@@ -51,13 +52,7 @@ export const RestockPage: React.FC = () => {
 
   const handleExport = () => {
     const csv = buildReorderCsv(exportLines, t.restockCsvHeader);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `restock-${format(new Date(), 'yyyy-MM-dd')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`restock-${format(new Date(), 'yyyy-MM-dd')}.csv`, csv);
   };
 
   const handlePrint = () => {

@@ -13,14 +13,48 @@ import { LoginPage }          from './pages/LoginPage';
 import { SetupPage }          from './pages/SetupPage';
 import { isCatalogLoaded }    from './services/catalogLoader';
 import { LanguageProvider, useLang } from './contexts/LanguageContext';
-import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { wasDbResetThisSession } from './db';
+import { resetDb, wasDbResetThisSession } from './db';
 
 type AppState = 'checking' | 'need_catalog' | 'ready';
 
+function DbErrorScreen() {
+  const { isRtl } = useLang();
+  const ar = isRtl;
+  const eraseAndRestart = async () => {
+    const ok = window.confirm(
+      ar
+        ? 'سيتم مسح كل بيانات الأدوية والمبيعات المحفوظة على هذا الجهاز نهائياً. هل أنت متأكد؟'
+        : 'This permanently erases all drugs and sales stored on this device. Are you sure?',
+    );
+    if (!ok) return;
+    await resetDb();
+    window.location.reload();
+  };
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-emerald-50 p-6" dir={ar ? 'rtl' : 'ltr'}>
+      <div className="max-w-md w-full rounded-lg bg-white p-6 shadow space-y-4 text-center">
+        <h1 className="text-xl font-bold text-slate-900">
+          {ar ? 'تعذّر فتح قاعدة البيانات' : 'Could not open the database'}
+        </h1>
+        <p className="text-sm text-slate-600">
+          {ar
+            ? 'لم يتم حذف أي بيانات. أغلق أي تبويبات أخرى للتطبيق ثم أعد المحاولة.'
+            : 'No data was deleted. Close any other tabs running the app, then try again.'}
+        </p>
+        <button className="primary-btn w-full py-3" onClick={() => window.location.reload()}>
+          {ar ? 'إعادة المحاولة' : 'Try again'}
+        </button>
+        <button className="danger-btn w-full py-2 text-sm" onClick={eraseAndRestart}>
+          {ar ? 'مسح البيانات المحلية والبدء من جديد' : 'Erase local data and start over'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AppRoutes() {
-  const { user, loading, needsSetup } = useAuth();
+  const { user, loading, needsSetup, dbError } = useAuth();
 
   if (loading) {
     return (
@@ -30,6 +64,7 @@ function AppRoutes() {
     );
   }
 
+  if (dbError) return <DbErrorScreen />;
   if (needsSetup) return <SetupPage />;
   if (!user) return <LoginPage />;
 
@@ -73,8 +108,9 @@ function App() {
         if (!cancelled) setAppState(loaded ? 'ready' : 'need_catalog');
       })
       .catch((err) => {
+        // A failed DB open is reported by AuthProvider (error screen); don't start a download.
         console.error('[App] Catalog check failed:', err);
-        if (!cancelled) setAppState('need_catalog');
+        if (!cancelled) setAppState('ready');
       });
 
     return () => {
@@ -84,22 +120,20 @@ function App() {
 
   return (
     <LanguageProvider>
-      <ThemeProvider>
-        <AuthProvider>
-          <DbResetNotice />
-          {appState === 'checking' && (
-            <div className="min-h-screen flex items-center justify-center bg-emerald-50">
-              <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-            </div>
-          )}
+      <AuthProvider>
+        <DbResetNotice />
+        {appState === 'checking' && (
+          <div className="min-h-screen flex items-center justify-center bg-emerald-50">
+            <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+          </div>
+        )}
 
-          {appState === 'need_catalog' && (
-            <CatalogInitializer onDone={() => setAppState('ready')} />
-          )}
+        {appState === 'need_catalog' && (
+          <CatalogInitializer onDone={() => setAppState('ready')} />
+        )}
 
-          {appState === 'ready' && <AppRoutes />}
-        </AuthProvider>
-      </ThemeProvider>
+        {appState === 'ready' && <AppRoutes />}
+      </AuthProvider>
     </LanguageProvider>
   );
 }

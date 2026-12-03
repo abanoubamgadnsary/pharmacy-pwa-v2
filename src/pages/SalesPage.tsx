@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  Camera, Search, Minus, Plus, Trash2, Pencil,
+  Camera, Search, Minus, Plus, Trash2,
   ShoppingBag, BookOpen, X, Receipt,
   Loader2, CheckCircle, AlertTriangle,
 } from 'lucide-react';
@@ -9,7 +9,7 @@ import { CatalogSearch }     from '../components/CatalogSearch';
 import { ReceiptModal, CompletedReceipt } from '../components/ReceiptModal';
 import { ExpiryAlertsBanner } from '../components/ExpiryAlertsBanner';
 import { SaleUnitPicker, SalePick } from '../components/SaleUnitPicker';
-import { getDrugByBarcode, searchDrugs, recordSale, addDrug } from '../utils/dbOperations';
+import { getDrugByBarcode, searchDrugs, recordSales, addDrug } from '../utils/dbOperations';
 import { lookupCatalogByBarcode }                              from '../services/catalogLoader';
 import { formatEgp }         from '../utils/format';
 import { Drug, DrugCatalog } from '../db';
@@ -62,7 +62,6 @@ export const SalesPage: React.FC = () => {
   const [lookingUp,      setLookingUp]      = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CompletedReceipt | null>(null);
   const [unitPickerDrug, setUnitPickerDrug] = useState<Drug | null>(null);
-  const [editingCartDrugId, setEditingCartDrugId] = useState<string | null>(null);
 
   const showMsg = (type: Flash['type'], text: string) => {
     setFlash({ type, text });
@@ -155,15 +154,7 @@ export const SalesPage: React.FC = () => {
     setScannedBarcode('');
   };
 
-  const openUnitPicker = (drug: Drug) => {
-    setEditingCartDrugId(null);
-    setUnitPickerDrug(drug);
-  };
-
-  const openCartEdit = (drug: Drug) => {
-    setEditingCartDrugId(drug.id ?? null);
-    setUnitPickerDrug(drug);
-  };
+  const openUnitPicker = (drug: Drug) => setUnitPickerDrug(drug);
 
   const addToCart = (drug: Drug, qty: number, saleUnit: SaleUnit, unitPrice: number) => {
     const lineKey = `${drug.id}:${saleUnit}`;
@@ -187,24 +178,6 @@ export const SalesPage: React.FC = () => {
 
   const handleUnitPickerConfirm = (items: SalePick[]) => {
     if (!unitPickerDrug) return;
-    if (editingCartDrugId) {
-      setCart((prev) => {
-        const rest = prev.filter((l) => l.drug.id !== editingCartDrugId);
-        const updated = items
-          .filter((item) => item.qty > 0)
-          .map((item) => ({
-            drug: unitPickerDrug,
-            qty: item.qty,
-            saleUnit: item.unit,
-            unitPrice: item.unitPrice,
-            lineKey: `${unitPickerDrug.id}:${item.unit}`,
-          }));
-        return [...rest, ...updated];
-      });
-      setEditingCartDrugId(null);
-      setUnitPickerDrug(null);
-      return;
-    }
     for (const item of items) {
       if (item.qty > 0) addToCart(unitPickerDrug, item.qty, item.unit, item.unitPrice);
     }
@@ -251,12 +224,17 @@ export const SalesPage: React.FC = () => {
       }));
       const total = cartTotal;
 
-      for (const { drug, qty, saleUnit, unitPrice } of cart) {
-        await recordSale(drug.id!, drug.name, qty, unitPrice, {
+      // One transaction for the whole cart: all lines are saved, or none.
+      await recordSales(
+        cart.map(({ drug, qty, saleUnit, unitPrice }) => ({
+          drugId: drug.id,
+          drugName: drug.name,
+          quantity: qty,
+          unitPrice,
           saleUnit,
           stripsPerBox: getStripsPerBox(drug),
-        });
-      }
+        })),
+      );
 
       setCompletedReceipt({ lines: receiptLines, total, soldAt });
       showMsg('success', t.saleComplete(cart.length, formatEgp(total)));
@@ -286,7 +264,7 @@ export const SalesPage: React.FC = () => {
       {isManager && <ExpiryAlertsBanner />}
 
       {/* FIX #6 — two-column POS layout on desktop */}
-      <div className="flex gap-5 min-h-[calc(100vh-220px)]">
+      <div className="flex flex-col lg:flex-row gap-5 lg:min-h-[calc(100vh-220px)]">
 
         {/* ── LEFT: Search + product list ── */}
         <div className="flex-1 min-w-0 flex flex-col gap-4">
@@ -443,7 +421,7 @@ export const SalesPage: React.FC = () => {
         </div>
 
         {/* ── RIGHT: Cart / Invoice ── */}
-        <div className="w-80 xl:w-96 shrink-0 flex flex-col panel overflow-hidden">
+        <div className="w-full lg:w-80 xl:w-96 shrink-0 flex flex-col panel overflow-hidden">
           <div className="flex items-center gap-2 px-5 py-4 border-b border-slate-100">
             <Receipt className="w-4 h-4 text-slate-400" />
             <h2 className="font-bold text-slate-900 text-sm">{t.invoice}</h2>
@@ -470,23 +448,10 @@ export const SalesPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openCartEdit(drug)}
-                        className="text-slate-300 hover:text-[#0d493a] transition-colors"
-                        title={t.editDrug}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCart((p) => p.filter((l) => l.lineKey !== lineKey))}
-                        className="text-slate-300 hover:text-rose-400 transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <button onClick={() => setCart((p) => p.filter((l) => l.lineKey !== lineKey))}
+                      className="text-slate-300 hover:text-rose-400 transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                     <span className="text-sm font-bold text-emerald-600">
                       {formatEgp(unitPrice * qty)}
                     </span>
@@ -561,22 +526,8 @@ export const SalesPage: React.FC = () => {
       {unitPickerDrug && (
         <SaleUnitPicker
           drug={unitPickerDrug}
-          initialBoxQty={
-            editingCartDrugId
-              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'box')?.qty ?? 0)
-              : undefined
-          }
-          initialStripQty={
-            editingCartDrugId
-              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'strip')?.qty ?? 0)
-              : undefined
-          }
-          confirmLabel={editingCartDrugId ? t.saveChanges : undefined}
           onConfirm={handleUnitPickerConfirm}
-          onClose={() => {
-            setEditingCartDrugId(null);
-            setUnitPickerDrug(null);
-          }}
+          onClose={() => setUnitPickerDrug(null)}
         />
       )}
 

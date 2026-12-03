@@ -1,7 +1,7 @@
 import { db, Drug, Sale } from "../db";
 import { ensureStringId, generateId } from "./id";
 import { daysUntilExpiry, parseExpiryDate } from "./expiry";
-import type { SaleUnit } from "./units";
+import { getStripsPerBox, type SaleUnit } from "./units";
 
 export { generateId };
 
@@ -62,53 +62,84 @@ export const getExpiredDrugs = async (): Promise<Drug[]> => {
 
 // ── Sales ────────────────────────────────────────────────────────────────────
 
+export type SaleLineInput = {
+  drugId: string;
+  drugName: string;
+  quantity: number;
+  unitPrice: number;
+  saleUnit?: SaleUnit;
+  stripsPerBox?: number;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Records every line in ONE transaction: either the whole cart is sold or nothing is.
+ * Stock is tracked per drug across all lines, so a cart holding 1 box + 1 strip of the
+ * same drug cannot oversell what each line alone would allow.
+ */
+export const recordSales = async (lines: SaleLineInput[]): Promise<void> => {
+  if (lines.length === 0) return;
+  for (const l of lines) {
+    if (!Number.isInteger(l.quantity) || l.quantity <= 0) {
+      throw new Error("Quantity must be a positive whole number");
+    }
+    if (!Number.isFinite(l.unitPrice) || l.unitPrice < 0) {
+      throw new Error("Unit price must be a valid number");
+    }
+  }
+
+  await db.transaction("rw", db.drugs, db.sales, async () => {
+    const remaining = new Map<string, number>();
+    const soldAt = new Date();
+
+    for (const line of lines) {
+      const drug = await db.drugs.get(line.drugId);
+      if (!drug) throw new Error("Drug not found");
+
+      const spb = line.stripsPerBox ?? getStripsPerBox(drug);
+      const saleUnit = line.saleUnit ?? "box";
+      const stripsNeeded = saleUnit === "box" ? line.quantity * spb : line.quantity;
+
+      const left = remaining.get(drug.id) ?? drug.stock;
+      if (left < stripsNeeded) throw new Error("Insufficient stock");
+      remaining.set(drug.id, left - stripsNeeded);
+
+      const boxCost = drug.costPrice ?? 0;
+      const unitCost = saleUnit === "strip" && spb > 0 ? boxCost / spb : boxCost;
+
+      const sale: Sale = {
+        id: generateId(),
+        drugId: line.drugId,
+        drugName: line.drugName,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        unitCost,
+        saleUnit,
+        stripsDeducted: stripsNeeded,
+        totalPrice: round2(line.quantity * line.unitPrice),
+        soldAt,
+      };
+      await db.sales.add(sale);
+    }
+
+    for (const [drugId, stock] of remaining) {
+      await db.drugs.update(drugId, { stock });
+    }
+  });
+};
+
+/** Single-line convenience wrapper (kept for backwards compatibility). */
 export const recordSale = async (
   drugId: string,
   drugName: string,
   quantity: number,
   unitPrice: number,
-  opts?: {
-    saleUnit?: SaleUnit;
-    stripsPerBox?: number;
-  },
-) => {
-  if (!Number.isInteger(quantity) || quantity <= 0) {
-    throw new Error("Quantity must be a positive whole number");
-  }
-  if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-    throw new Error("Unit price must be a valid number");
-  }
-
-  await db.transaction("rw", db.drugs, db.sales, async () => {
-    const drug = await db.drugs.get(drugId);
-    if (!drug) throw new Error("Drug not found");
-
-    const spb = opts?.stripsPerBox ?? drug.stripsPerBox ?? 1;
-    const saleUnit = opts?.saleUnit ?? "box";
-    const stripsNeeded = saleUnit === "box" ? quantity * spb : quantity;
-
-    if (drug.stock < stripsNeeded) throw new Error("Insufficient stock");
-
-    const boxCost = drug.costPrice ?? 0;
-    const unitCost = saleUnit === "strip" && spb > 0 ? boxCost / spb : boxCost;
-
-    const sale: Sale = {
-      id: generateId(),
-      drugId,
-      drugName,
-      quantity,
-      unitPrice,
-      unitCost,
-      saleUnit,
-      stripsDeducted: stripsNeeded,
-      totalPrice: quantity * unitPrice,
-      soldAt: new Date(),
-    };
-
-    await db.sales.add(sale);
-    await db.drugs.update(drugId, { stock: drug.stock - stripsNeeded });
-  });
-};
+  opts?: { saleUnit?: SaleUnit; stripsPerBox?: number },
+) =>
+  recordSales([
+    { drugId, drugName, quantity, unitPrice, saleUnit: opts?.saleUnit, stripsPerBox: opts?.stripsPerBox },
+  ]);
 
 export const getAllSales = async () =>
   db.sales.orderBy("soldAt").reverse().toArray();
@@ -180,7 +211,8 @@ const normalizeDrug = (value: unknown): Drug => {
     typeof stock !== "number" ||
     !Number.isInteger(stock) ||
     stock < 0 ||
-    !isValidDateString(item.expiryDate)
+    typeof item.expiryDate !== "string" ||
+    (item.expiryDate.trim() !== "" && !isValidDateString(item.expiryDate))
   ) {
     throw new Error("Invalid drug record");
   }
@@ -224,7 +256,7 @@ const normalizeDrug = (value: unknown): Drug => {
     stripsPerBox: stripsPerBox ?? 1,
     stripPrice: stripPrice ?? undefined,
     stock,
-    expiryDate: item.expiryDate,
+    expiryDate: item.expiryDate.trim(),
     createdAt: parseDate(item.createdAt),
   };
 };
@@ -292,6 +324,8 @@ export const importData = async (jsonData: string) => {
 };
 
 export const clearAllData = async () => {
-  await db.drugs.clear();
-  await db.sales.clear();
+  await db.transaction("rw", db.drugs, db.sales, async () => {
+    await db.drugs.clear();
+    await db.sales.clear();
+  });
 };

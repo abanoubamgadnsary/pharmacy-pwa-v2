@@ -20,6 +20,7 @@ interface AuthContextValue {
   user: AppUser | null;
   loading: boolean;
   needsSetup: boolean;
+  dbError: boolean;
   login: (userId: string, pin: string) => Promise<boolean>;
   logout: () => void;
   setupManager: (name: string, pin: string) => Promise<void>;
@@ -33,6 +34,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [dbError, setDbError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,7 +57,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch (err) {
         console.error('[Auth] Database init failed:', err);
-        if (!cancelled) setNeedsSetup(true);
+        // Do NOT fall through to first-run setup: that would let anyone create a manager
+        // account on top of a database that merely failed to open.
+        if (!cancelled) setDbError(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -101,6 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         loading,
         needsSetup,
+        dbError,
         login,
         logout,
         setupManager,

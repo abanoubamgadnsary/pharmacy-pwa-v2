@@ -52,7 +52,8 @@ export const ManagementPage: React.FC = () => {
   };
 
   const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     try {
       await importData(await file.text());
@@ -60,6 +61,8 @@ export const ManagementPage: React.FC = () => {
       setTimeout(() => setMessage(null), 3000);
     } catch {
       setMessage({ type: 'error', text: t.importFail });
+    } finally {
+      input.value = ''; // lets the same file be picked again
     }
   };
 

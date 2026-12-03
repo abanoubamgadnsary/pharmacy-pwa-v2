@@ -95,29 +95,34 @@ export class PharmacyDB extends Dexie {
       catalog: "++id, barcode, commercial_name_en, commercial_name_ar, manufacturer",
     });
 
-    // v4 — string UUID primary keys (clear + bulkPut — PK cannot be modified in place)
+    // v4–v6 — move drugs/sales from auto-increment numeric keys to string UUID keys.
+    // IndexedDB cannot change a primary key in place (Dexie throws "Not yet support
+    // for changing primary key"), so the move is done in three steps:
+    //   v4: create *_v4 tables with the new key and copy the data into them
+    //   v5: drop the old tables (and add users)
+    //   v6: recreate drugs/sales with the new key, copy back (and add settings)
+    // The *_v4 tables are left empty afterwards; they are never used by the app.
     this.version(4)
       .stores({
-        drugs:   "id, barcode, name, company, expiryDate, stock",
-        sales:   "id, drugId, soldAt",
-        catalog: "++id, barcode, commercial_name_en, commercial_name_ar, manufacturer",
+        drugs:    "++id, barcode, name, company, expiryDate, stock",
+        sales:    "++id, drugId, soldAt",
+        catalog:  "++id, barcode, commercial_name_en, commercial_name_ar, manufacturer",
+        drugs_v4: "id, barcode, name, company, expiryDate, stock",
+        sales_v4: "id, drugId, soldAt",
       })
       .upgrade(async (tx) => {
         const drugKeyToId = new Map<string, string>();
 
-        const drugsTable = tx.table("drugs");
-        const existingDrugs = await drugsTable.toArray();
+        const existingDrugs = await tx.table("drugs").toArray();
         const migratedDrugs = existingDrugs.map((drug: Drug) => {
           const oldKey = drug.id != null ? String(drug.id) : "";
           const newId = ensureStringId(drug.id);
           if (oldKey) drugKeyToId.set(oldKey, newId);
           return { ...drug, id: newId };
         });
-        await drugsTable.clear();
-        if (migratedDrugs.length) await drugsTable.bulkPut(migratedDrugs);
+        if (migratedDrugs.length) await tx.table("drugs_v4").bulkPut(migratedDrugs);
 
-        const salesTable = tx.table("sales");
-        const existingSales = await salesTable.toArray();
+        const existingSales = await tx.table("sales").toArray();
         const migratedSales = existingSales.map((sale: Sale) => ({
           ...sale,
           id: ensureStringId(sale.id),
@@ -125,26 +130,31 @@ export class PharmacyDB extends Dexie {
             drugKeyToId.get(String(sale.drugId ?? "")) ??
             ensureStringId(sale.drugId),
         }));
-        await salesTable.clear();
-        if (migratedSales.length) await salesTable.bulkPut(migratedSales);
+        if (migratedSales.length) await tx.table("sales_v4").bulkPut(migratedSales);
       });
 
-    // v5 — app users (PIN login)
+    // v5 — drop the old numeric-key tables; add app users (PIN login)
     this.version(5).stores({
-      drugs:   "id, barcode, name, company, expiryDate, stock",
-      sales:   "id, drugId, soldAt",
-      catalog: "++id, barcode, commercial_name_en, commercial_name_ar, manufacturer",
-      users:   "id, role, active, name",
+      drugs: null,
+      sales: null,
+      users: "id, role, active, name",
     });
 
-    // v6 — settings table (recovery key hash, etc.)
-    this.version(6).stores({
-      drugs:    "id, barcode, name, company, expiryDate, stock",
-      sales:    "id, drugId, soldAt",
-      catalog:  "++id, barcode, commercial_name_en, commercial_name_ar, manufacturer",
-      users:    "id, role, active, name",
-      settings: "key",
-    });
+    // v6 — recreate drugs/sales with string keys, restore data; add settings table
+    this.version(6)
+      .stores({
+        drugs:    "id, barcode, name, company, expiryDate, stock",
+        sales:    "id, drugId, soldAt",
+        settings: "key",
+      })
+      .upgrade(async (tx) => {
+        const drugs = await tx.table("drugs_v4").toArray();
+        if (drugs.length) await tx.table("drugs").bulkPut(drugs);
+        const sales = await tx.table("sales_v4").toArray();
+        if (sales.length) await tx.table("sales").bulkPut(sales);
+        await tx.table("drugs_v4").clear();
+        await tx.table("sales_v4").clear();
+      });
   }
 }
 
@@ -158,7 +168,7 @@ function logDexieError(label: string, err: unknown): void {
   }
 }
 
-/** Wipe local IndexedDB (used when schema upgrade is stuck/corrupt). */
+/** Wipe local IndexedDB. Only call after explicit user confirmation. */
 export async function resetDb(): Promise<void> {
   dbReady = null;
   try {
@@ -178,36 +188,22 @@ export function wasDbResetThisSession(): boolean {
 /** Single shared open() — avoids Dexie race when Auth + catalog init run together. */
 let dbReady: Promise<void> | null = null;
 
-async function openWithRecovery(): Promise<void> {
+/**
+ * Opens the database. It NEVER deletes data on failure: a failed open is reported
+ * to the UI, which lets the user retry or explicitly choose to erase local data.
+ */
+async function openDb(): Promise<void> {
   try {
     await db.open();
-    return;
-  } catch (firstErr) {
-    logDexieError("Failed to open", firstErr);
-
-    if (sessionStorage.getItem(DB_RESET_FLAG)) throw firstErr;
-
-    console.warn("[PharmacyDB] Attempting one-time database reset…");
-    sessionStorage.setItem(DB_RESET_FLAG, "1");
-
-    try {
-      db.close();
-    } catch {
-      /* ignore */
-    }
-
-    await Dexie.delete("PharmacyDB");
-    localStorage.removeItem(CATALOG_VERSION_KEY);
-    dbReady = null;
-
-    await db.open();
-    console.warn("[PharmacyDB] Database reset complete — local data was cleared.");
+  } catch (err) {
+    logDexieError("Failed to open", err);
+    throw err;
   }
 }
 
 export function readyDb(): Promise<void> {
   if (!dbReady) {
-    dbReady = openWithRecovery().catch((err) => {
+    dbReady = openDb().catch((err) => {
       dbReady = null;
       throw err;
     });

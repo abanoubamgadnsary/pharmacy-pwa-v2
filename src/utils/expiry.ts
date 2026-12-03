@@ -42,8 +42,11 @@ export function getExpiryUrgency(days: number | null): ExpiryUrgency {
   return 'ok';
 }
 
-export function getExpiryAlerts(drugs: Drug[], withinDays = 30): ExpiryAlert[] {
-  const now = new Date();
+export function getExpiryAlerts(
+  drugs: Drug[],
+  withinDays = 30,
+  now: Date = new Date(),
+): ExpiryAlert[] {
   return drugs
     .map((drug) => {
       const days = daysUntilExpiry(drug.expiryDate, now);

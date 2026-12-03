@@ -43,7 +43,8 @@ describe('getExpiryAlerts', () => {
       drug('07/2026'),
     ];
 
-    const alerts = getExpiryAlerts(drugs, 30);
+    // fixed "now" so the test does not rot as the calendar moves on
+    const alerts = getExpiryAlerts(drugs, 30, new Date('2026-08-13'));
     expect(alerts).toHaveLength(2);
     expect(alerts[0].urgency).toBe('expired');
     expect(alerts[1].urgency).toBe('warning');

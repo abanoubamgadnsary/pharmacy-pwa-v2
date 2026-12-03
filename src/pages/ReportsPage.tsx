@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
+import { buildCsv, downloadCsv } from "../utils/csv";
 import {
   BarChart2,
   ShoppingBag,
@@ -189,37 +190,32 @@ export const ReportsPage: React.FC = () => {
   }, [filtered, histSearch]);
 
   const exportCSV = () => {
-    const header = "Date,Drug,Qty,Unit Price,Total\n";
-    const rows = historyRows
-      .map(
-        (s) =>
-          `${format(new Date(s.soldAt), "yyyy-MM-dd HH:mm")},${s.drugName},${s.quantity},${s.unitPrice},${s.totalPrice}`,
-      )
-      .join("\n");
-    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `sales-${format(new Date(), "yyyy-MM-dd")}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const csv = buildCsv([
+      ["Date", "Drug", "Qty", "Unit Price", "Total"],
+      ...historyRows.map((s) => [
+        format(new Date(s.soldAt), "yyyy-MM-dd HH:mm"),
+        s.drugName,
+        s.quantity,
+        s.unitPrice,
+        s.totalPrice,
+      ]),
+    ]);
+    downloadCsv(`sales-${format(new Date(), "yyyy-MM-dd")}.csv`, csv);
   };
 
   const exportProfitCSV = () => {
-    const header = "Drug,Qty,Revenue,Cost,Profit,Margin%\n";
-    const rows = profitByDrug
-      .map(
-        (d) =>
-          `${d.drugName},${d.qty},${d.revenue.toFixed(2)},${d.cost.toFixed(2)},${d.profit.toFixed(2)},${d.marginPct.toFixed(1)}`,
-      )
-      .join("\n");
-    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `profit-${format(new Date(), "yyyy-MM-dd")}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const csv = buildCsv([
+      ["Drug", "Qty", "Revenue", "Cost", "Profit", "Margin%"],
+      ...profitByDrug.map((d) => [
+        d.drugName,
+        d.qty,
+        d.revenue.toFixed(2),
+        d.cost.toFixed(2),
+        d.profit.toFixed(2),
+        d.marginPct.toFixed(1),
+      ]),
+    ]);
+    downloadCsv(`profit-${format(new Date(), "yyyy-MM-dd")}.csv`, csv);
   };
 
   const printReport = () => window.print();
