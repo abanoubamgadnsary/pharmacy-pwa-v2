@@ -1,8 +1,8 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
-  Camera, Search, Minus, Plus, Trash2, Pencil,
+  Camera, Search, Minus, Plus, Trash2, Pencil, Check,
   ShoppingBag, BookOpen, X, Receipt,
-  Loader2, CheckCircle, AlertTriangle,
+  Loader2, CheckCircle, AlertTriangle, Package, Layers,
 } from 'lucide-react';
 import { BarcodeScanner }    from '../components/BarcodeScanner';
 import { CatalogSearch }     from '../components/CatalogSearch';
@@ -18,8 +18,12 @@ import { useLang }           from '../contexts/LanguageContext';
 import { useAuth }           from '../contexts/AuthContext';
 import {
   getStripsPerBox,
+  getUnitPrice,
+  hasStripBoxChoice,
   isLowStock,
+  maxBoxesGivenStrips,
   maxSellQty,
+  maxStripsGivenBoxes,
   stripsToDeduct,
   SaleUnit,
 } from '../utils/units';
@@ -65,31 +69,48 @@ export const SalesPage: React.FC = () => {
   const [lookingUp,      setLookingUp]      = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CompletedReceipt | null>(null);
   const [unitPickerDrug, setUnitPickerDrug] = useState<Drug | null>(null);
-  const [editingCartDrugId, setEditingCartDrugId] = useState<string | null>(null);
+  const [editingLineKey, setEditingLineKey] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout>>();
+
+  const modalOpen = Boolean(
+    unitPickerDrug || showScanner || quickAdd || showCatalog || completedReceipt,
+  );
+
+  // Keep search input ready for immediate barcode scanning when no modal is open
+  useEffect(() => {
+    if (!modalOpen) searchInputRef.current?.focus();
+  }, [modalOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modalOpen || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+      const active = document.activeElement;
+      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      clearTimeout(scanTimerRef.current);
+    };
+  }, [modalOpen]);
 
   const showMsg = (type: Flash['type'], text: string) => {
     setFlash({ type, text });
     setTimeout(() => setFlash(null), 3500);
   };
 
-  // ── Manual search ────────────────────────────────────────────────────────
-  const handleSearch = useCallback(async (q: string) => {
-    setSearchQuery(q);
-    if (q.trim().length < 2) { setSearchResults([]); return; }
-    setSearching(true);
-    setSearchResults(await searchDrugs(q));
-    setSearching(false);
-  }, []);
-
   /** Expired stock must never be sold: show why, and tell the caller to stop. */
-  const blockIfExpired = (drug: Drug): boolean => {
+  const blockIfExpired = useCallback((drug: Drug): boolean => {
     if (!isExpired(drug.expiryDate)) return false;
     showMsg('error', t.drugExpiredCannotSell(drug.name));
     return true;
-  };
+  }, [t]);
 
   // ── Barcode scan ────────────────────────────────────────────────────────
-  const handleBarcodeScan = async (barcode: string) => {
+  const handleBarcodeScan = useCallback(async (barcode: string) => {
     setShowScanner(false);
     setLookingUp(true);
 
@@ -97,7 +118,14 @@ export const SalesPage: React.FC = () => {
     const stockDrug = await getDrugByBarcode(barcode);
     if (stockDrug) {
       setLookingUp(false);
-      if (!blockIfExpired(stockDrug)) setUnitPickerDrug(stockDrug);
+      if (blockIfExpired(stockDrug)) return;
+      if (hasStripBoxChoice(stockDrug)) {
+        setSearchResults([stockDrug]);
+      } else if (maxSellQty(stockDrug, 'box') >= 1) {
+        addToCart(stockDrug, 1, 'box', getUnitPrice(stockDrug, 'box'));
+      } else {
+        showMsg('error', t.onlyInStock(stockDrug.name, 0));
+      }
       return;
     }
 
@@ -122,7 +150,51 @@ export const SalesPage: React.FC = () => {
     } else {
       showMsg('error', t.cashierNoAdd);
     }
-  };
+  }, [blockIfExpired, isManager, t]);
+
+  // ── Manual search & instant barcode scan ────────────────────────────────
+  const handleSearch = useCallback(async (q: string) => {
+    clearTimeout(scanTimerRef.current);
+    setSearchQuery(q);
+    const trimmed = q.trim();
+    if (trimmed.length < 2) { setSearchResults([]); return; }
+
+    // Instant match when a scanned/typed barcode matches a drug in stock
+    if (trimmed.length >= 4 && !/\s/.test(trimmed)) {
+      const exactStock = await getDrugByBarcode(trimmed);
+      if (exactStock) {
+        setSearchQuery('');
+        if (blockIfExpired(exactStock)) {
+          setSearchResults([]);
+          return;
+        }
+        if (hasStripBoxChoice(exactStock)) {
+          setSearchResults([exactStock]);
+        } else if (maxSellQty(exactStock, 'box') >= 1) {
+          setSearchResults([]);
+          addToCart(exactStock, 1, 'box', getUnitPrice(exactStock, 'box'));
+        } else {
+          setSearchResults([exactStock]);
+          showMsg('error', t.onlyInStock(exactStock.name, 0));
+        }
+        return;
+      }
+    }
+
+    setSearching(true);
+    const hits = await searchDrugs(q);
+    setSearchResults(hits);
+    setSearching(false);
+
+    // If no stock match and input looks like a scanned numeric barcode, auto-lookup catalog
+    if (hits.length === 0 && trimmed.length >= 8 && /^\d+$/.test(trimmed)) {
+      scanTimerRef.current = setTimeout(() => {
+        setSearchQuery('');
+        setSearchResults([]);
+        void handleBarcodeScan(trimmed);
+      }, 180);
+    }
+  }, [blockIfExpired, handleBarcodeScan]);
 
   // ── Quick-add: save drug from catalog + add to cart ─────────────────────
   const handleQuickAddSave = async () => {
@@ -175,15 +247,44 @@ export const SalesPage: React.FC = () => {
     setScannedBarcode('');
   };
 
-  const openUnitPicker = (drug: Drug) => {
+  const quickAddUnit = (drug: Drug, unit: SaleUnit) => {
     if (blockIfExpired(drug)) return;
-    setEditingCartDrugId(null);
-    setUnitPickerDrug(drug);
+    const maxQ = maxSellQty(drug, unit);
+    if (maxQ < 1) {
+      showMsg('error', t.onlyInStock(drug.name, maxQ));
+      return;
+    }
+    addToCart(drug, 1, unit, getUnitPrice(drug, unit));
   };
 
-  const openCartEdit = (drug: Drug) => {
-    setEditingCartDrugId(drug.id ?? null);
-    setUnitPickerDrug(drug);
+  const setDrugUnitQty = (drug: Drug, unit: SaleUnit, nextQty: number) => {
+    const lineKey = `${drug.id}:${unit}`;
+    const otherUnit: SaleUnit = unit === 'box' ? 'strip' : 'box';
+    setCart((prev) => {
+      const otherQty = prev.find((l) => l.drug.id === drug.id && l.saleUnit === otherUnit)?.qty ?? 0;
+      const maxForUnit =
+        unit === 'box'
+          ? maxBoxesGivenStrips(drug, otherQty)
+          : maxStripsGivenBoxes(drug, otherQty);
+      const clamped = Math.max(0, Math.min(nextQty, maxForUnit));
+      const exists = prev.some((l) => l.lineKey === lineKey);
+      if (clamped <= 0) {
+        return prev.filter((l) => l.lineKey !== lineKey);
+      }
+      if (exists) {
+        return prev.map((l) => (l.lineKey === lineKey ? { ...l, qty: clamped } : l));
+      }
+      return [
+        ...prev,
+        {
+          drug,
+          qty: clamped,
+          saleUnit: unit,
+          unitPrice: getUnitPrice(drug, unit),
+          lineKey,
+        },
+      ];
+    });
   };
 
   const addToCart = (drug: Drug, qty: number, saleUnit: SaleUnit, unitPrice: number) => {
@@ -208,24 +309,6 @@ export const SalesPage: React.FC = () => {
 
   const handleUnitPickerConfirm = (items: SalePick[]) => {
     if (!unitPickerDrug) return;
-    if (editingCartDrugId) {
-      setCart((prev) => {
-        const rest = prev.filter((l) => l.drug.id !== editingCartDrugId);
-        const updated = items
-          .filter((item) => item.qty > 0)
-          .map((item) => ({
-            drug: unitPickerDrug,
-            qty: item.qty,
-            saleUnit: item.unit,
-            unitPrice: item.unitPrice,
-            lineKey: `${unitPickerDrug.id}:${item.unit}`,
-          }));
-        return [...rest, ...updated];
-      });
-      setEditingCartDrugId(null);
-      setUnitPickerDrug(null);
-      return;
-    }
     for (const item of items) {
       if (item.qty > 0) addToCart(unitPickerDrug, item.qty, item.unit, item.unitPrice);
     }
@@ -332,8 +415,26 @@ export const SalesPage: React.FC = () => {
                 ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 animate-spin" />
                 : <Search  className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />}
               <input
+                ref={searchInputRef}
                 type="text" value={searchQuery}
+                autoFocus
                 onChange={(e) => handleSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  clearTimeout(scanTimerRef.current);
+                  const trimmed = searchQuery.trim();
+                  if (searchResults.length === 1) {
+                    const only = searchResults[0];
+                    if (!hasStripBoxChoice(only)) {
+                      quickAddUnit(only, 'box');
+                    }
+                  } else if (trimmed.length >= 4) {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    void handleBarcodeScan(trimmed);
+                  }
+                }}
                 placeholder={t.searchInStock}
                 className="field-input bg-slate-50 ps-9"
               />
@@ -458,28 +559,57 @@ export const SalesPage: React.FC = () => {
           {/* Search results */}
           {searchResults.length > 0 && (
             <div className="panel overflow-hidden divide-y divide-slate-100">
-              {searchResults.map((drug) => (
-                <button key={drug.id} onClick={() => openUnitPicker(drug)}
-                  className="flex w-full items-center justify-between gap-4 px-4 py-3 text-start hover:bg-[#f4fbf6] transition-colors">
-                  <span>
-                    <span className="block font-semibold text-slate-900 text-sm">{drug.name}</span>
-                    {drug.nameAr && <span className="block text-xs text-slate-400">{drug.nameAr}</span>}
-                    <span className={`text-xs ${isLowStock(drug) ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
-                      {t.stockLabel}: {drug.stock}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-end">
-                    <span className="block text-sm font-bold text-emerald-600">{formatEgp(drug.price)}</span>
-                    <span className="mt-1 grid h-7 w-7 place-items-center rounded-full bg-emerald-100 text-emerald-700">
-                      <Plus className="w-3.5 h-3.5" />
-                    </span>
-                  </span>
-                </button>
-              ))}
+              {searchResults.map((drug) => {
+                const multiUnit = hasStripBoxChoice(drug);
+                const canBox = maxSellQty(drug, 'box') >= 1;
+                const canStrip = maxSellQty(drug, 'strip') >= 1;
+                return (
+                  <div
+                    key={drug.id}
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3 text-start hover:bg-[#f4fbf6] transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="block font-semibold text-slate-900 text-sm">{drug.name}</span>
+                      {drug.nameAr && <span className="block text-xs text-slate-400">{drug.nameAr}</span>}
+                      <span className={`text-xs ${isLowStock(drug) ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
+                        {t.stockLabel}: {drug.stock}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!canBox}
+                        onClick={() => quickAddUnit(drug, 'box')}
+                        className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      >
+                        <Package className="w-3.5 h-3.5" />
+                        <span>{t.saleUnitBox}</span>
+                        <span>· {formatEgp(getUnitPrice(drug, 'box'))}</span>
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+
+                      {multiUnit && (
+                        <button
+                          type="button"
+                          disabled={!canStrip}
+                          onClick={() => quickAddUnit(drug, 'strip')}
+                          className="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                          <span>{t.saleUnitStrip}</span>
+                          <span>· {formatEgp(getUnitPrice(drug, 'strip'))}</span>
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {!searchQuery && !quickAdd && !showCatalog && (
+          {searchResults.length === 0 && !searchQuery && !quickAdd && !showCatalog && (
             <div className="flex flex-1 flex-col items-center justify-center text-slate-300 py-16">
               <ShoppingBag className="w-12 h-12 mb-3 opacity-40" />
               <p className="text-sm font-medium">{t.searchOrScan}</p>
@@ -504,7 +634,17 @@ export const SalesPage: React.FC = () => {
                 <p className="text-sm">{t.cartEmpty}</p>
               </div>
             ) : cart.map(({ drug, qty, saleUnit, unitPrice, lineKey }) => {
-              const maxQ = maxSellQty(drug, saleUnit);
+              const multiUnit = hasStripBoxChoice(drug);
+              const otherUnit: SaleUnit = saleUnit === 'box' ? 'strip' : 'box';
+              const boxQty = cart.find((l) => l.drug.id === drug.id && l.saleUnit === 'box')?.qty ?? 0;
+              const stripQty = cart.find((l) => l.drug.id === drug.id && l.saleUnit === 'strip')?.qty ?? 0;
+              const maxBoxQ = maxBoxesGivenStrips(drug, stripQty);
+              const maxStripQ = maxStripsGivenBoxes(drug, boxQty);
+              const maxQ = saleUnit === 'box' ? maxBoxQ : maxStripQ;
+              const hasOtherInCart = cart.some((l) => l.drug.id === drug.id && l.saleUnit === otherUnit);
+              const canAddOther = otherUnit === 'box' ? maxBoxQ >= 1 : maxStripQ >= 1;
+              const isEditing = editingLineKey === lineKey;
+
               return (
               <div key={lineKey} className="px-4 py-3">
                 <div className="flex items-start justify-between gap-2">
@@ -518,15 +658,18 @@ export const SalesPage: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => openCartEdit(drug)}
-                        className="text-slate-300 hover:text-[#0d493a] transition-colors"
+                        onClick={() => setEditingLineKey(isEditing ? null : lineKey)}
+                        className={`transition-colors ${isEditing ? 'text-[#0d493a]' : 'text-slate-300 hover:text-[#0d493a]'}`}
                         title={t.editDrug}
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        {isEditing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCart((p) => p.filter((l) => l.lineKey !== lineKey))}
+                        onClick={() => {
+                          if (isEditing) setEditingLineKey(null);
+                          setCart((p) => p.filter((l) => l.lineKey !== lineKey));
+                        }}
                         className="text-slate-300 hover:text-rose-400 transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -538,26 +681,85 @@ export const SalesPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 mt-2">
-                  <button onClick={() => setQty(lineKey, qty - 1)}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50">
-                    <Minus className="w-3.5 h-3.5 text-slate-600" />
-                  </button>
-                  <input type="number" value={qty} min={1} max={maxQ}
-                    onChange={(e) => setQty(lineKey, parseInt(e.target.value) || 1)}
-                    className="w-12 text-center text-sm font-bold border border-slate-200 rounded-lg py-1
-                      focus:outline-none focus:ring-2 focus:ring-[#0d493a]" />
-                  <button onClick={() => setQty(lineKey, qty + 1)} disabled={qty >= maxQ}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50
-                      disabled:opacity-40 disabled:cursor-not-allowed">
-                    <Plus className="w-3.5 h-3.5 text-slate-600" />
-                  </button>
-                  {qty >= maxQ && maxQ > 0 && (
-                    <span className="flex items-center gap-1 text-xs text-rose-500">
-                      <AlertTriangle className="w-3 h-3" /> {t.maxStock(maxQ)}
-                    </span>
-                  )}
-                </div>
+                {isEditing ? (
+                  <div className="mt-2.5 space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <Package className="w-3.5 h-3.5 text-emerald-600" />
+                        {t.saleUnitBox} · {formatEgp(getUnitPrice(drug, 'box'))}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button type="button" onClick={() => setDrugUnitQty(drug, 'box', boxQty - 1)} disabled={boxQty <= 0}
+                          className="rounded-lg border border-slate-200 bg-white p-1 hover:bg-slate-50 disabled:opacity-40">
+                          <Minus className="w-3 h-3 text-slate-600" />
+                        </button>
+                        <input type="number" value={boxQty} min={0} max={maxBoxQ}
+                          onChange={(e) => setDrugUnitQty(drug, 'box', parseInt(e.target.value, 10) || 0)}
+                          className="w-10 text-center text-xs font-bold border border-slate-200 rounded-lg py-1 bg-white" />
+                        <button type="button" onClick={() => setDrugUnitQty(drug, 'box', boxQty + 1)} disabled={boxQty >= maxBoxQ}
+                          className="rounded-lg border border-slate-200 bg-white p-1 hover:bg-slate-50 disabled:opacity-40">
+                          <Plus className="w-3 h-3 text-slate-600" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {multiUnit && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                          <Layers className="w-3.5 h-3.5 text-violet-600" />
+                          {t.saleUnitStrip} · {formatEgp(getUnitPrice(drug, 'strip'))}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button type="button" onClick={() => setDrugUnitQty(drug, 'strip', stripQty - 1)} disabled={stripQty <= 0}
+                            className="rounded-lg border border-slate-200 bg-white p-1 hover:bg-slate-50 disabled:opacity-40">
+                            <Minus className="w-3 h-3 text-slate-600" />
+                          </button>
+                          <input type="number" value={stripQty} min={0} max={maxStripQ}
+                            onChange={(e) => setDrugUnitQty(drug, 'strip', parseInt(e.target.value, 10) || 0)}
+                            className="w-10 text-center text-xs font-bold border border-slate-200 rounded-lg py-1 bg-white" />
+                          <button type="button" onClick={() => setDrugUnitQty(drug, 'strip', stripQty + 1)} disabled={stripQty >= maxStripQ}
+                            className="rounded-lg border border-slate-200 bg-white p-1 hover:bg-slate-50 disabled:opacity-40">
+                            <Plus className="w-3 h-3 text-slate-600" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                    <button onClick={() => setQty(lineKey, qty - 1)}
+                      className="rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50">
+                      <Minus className="w-3.5 h-3.5 text-slate-600" />
+                    </button>
+                    <input type="number" value={qty} min={1} max={maxQ}
+                      onChange={(e) => setQty(lineKey, parseInt(e.target.value) || 1)}
+                      className="w-12 text-center text-sm font-bold border border-slate-200 rounded-lg py-1
+                        focus:outline-none focus:ring-2 focus:ring-[#0d493a]" />
+                    <button onClick={() => setQty(lineKey, qty + 1)} disabled={qty >= maxQ}
+                      className="rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50
+                        disabled:opacity-40 disabled:cursor-not-allowed">
+                      <Plus className="w-3.5 h-3.5 text-slate-600" />
+                    </button>
+
+                    {multiUnit && !hasOtherInCart && (
+                      <button
+                        type="button"
+                        disabled={!canAddOther}
+                        onClick={() => setDrugUnitQty(drug, otherUnit, 1)}
+                        className="ms-auto flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{otherUnit === 'box' ? t.saleUnitBox : t.saleUnitStrip}</span>
+                      </button>
+                    )}
+
+                    {qty >= maxQ && maxQ > 0 && (
+                      <span className="flex items-center gap-1 text-xs text-rose-500">
+                        <AlertTriangle className="w-3 h-3" /> {t.maxStock(maxQ)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             );})}
           </div>
@@ -606,22 +808,8 @@ export const SalesPage: React.FC = () => {
       {unitPickerDrug && (
         <SaleUnitPicker
           drug={unitPickerDrug}
-          initialBoxQty={
-            editingCartDrugId
-              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'box')?.qty ?? 0)
-              : undefined
-          }
-          initialStripQty={
-            editingCartDrugId
-              ? (cart.find((l) => l.drug.id === editingCartDrugId && l.saleUnit === 'strip')?.qty ?? 0)
-              : undefined
-          }
-          confirmLabel={editingCartDrugId ? t.saveChanges : undefined}
           onConfirm={handleUnitPickerConfirm}
-          onClose={() => {
-            setEditingCartDrugId(null);
-            setUnitPickerDrug(null);
-          }}
+          onClose={() => setUnitPickerDrug(null)}
         />
       )}
 
