@@ -28,6 +28,9 @@ export const deleteDrug = async (id: string) => db.drugs.delete(id);
 export const getDrugByBarcode = async (barcode: string) =>
   db.drugs.where("barcode").equals(barcode).first();
 
+export const getDrugsByBarcode = async (barcode: string): Promise<Drug[]> =>
+  db.drugs.where("barcode").equals(barcode).toArray();
+
 export const getDrugById = async (id: string) => db.drugs.get(id);
 
 export const searchDrugs = async (query: string): Promise<Drug[]> => {
@@ -148,12 +151,17 @@ export const recordSale = async (
     { drugId, drugName, quantity, unitPrice, saleUnit: opts?.saleUnit, stripsPerBox: opts?.stripsPerBox },
   ]);
 
-/** Another drug (not `excludeId`) that already uses this barcode, if any. */
-export const findOtherDrugWithBarcode = async (barcode: string, excludeId?: string) => {
+/** Another drug (not `excludeId`) that already uses this barcode (and optional expiryDate), if any. */
+export const findOtherDrugWithBarcode = async (
+  barcode: string,
+  excludeId?: string,
+  expiryDate?: string,
+) => {
   const code = barcode.trim();
   if (!code) return undefined;
+  const exp = expiryDate?.trim();
   return (await db.drugs.where("barcode").equals(code).toArray()).find(
-    (d) => d.id !== excludeId,
+    (d) => d.id !== excludeId && (exp === undefined || d.expiryDate.trim() === exp),
   );
 };
 

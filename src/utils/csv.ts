@@ -1,4 +1,5 @@
 /** Safe CSV building for Excel: quotes cells, blocks formula injection, adds a UTF-8 BOM. */
+import { saveFileWithPicker } from './saveFile';
 
 export type CsvCell = string | number | null | undefined;
 
@@ -15,13 +16,13 @@ export function buildCsv(rows: CsvCell[][]): string {
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
 
-/** Triggers a browser download. The BOM makes Excel read Arabic text correctly. */
+/** Prompts where to save (or downloads). The BOM makes Excel read Arabic text correctly. */
 export function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  void saveFileWithPicker(blob, {
+    suggestedName: filename,
+    mimeType: 'text/csv',
+    description: 'CSV File',
+    extensions: ['.csv'],
+  });
 }

@@ -9,7 +9,7 @@ import { CatalogSearch }     from '../components/CatalogSearch';
 import { ReceiptModal, CompletedReceipt } from '../components/ReceiptModal';
 import { ExpiryAlertsBanner } from '../components/ExpiryAlertsBanner';
 import { SaleUnitPicker, SalePick } from '../components/SaleUnitPicker';
-import { getDrugByBarcode, searchDrugs, recordSales, addDrug } from '../utils/dbOperations';
+import { getDrugByBarcode, getDrugsByBarcode, searchDrugs, recordSales, addDrug } from '../utils/dbOperations';
 import { isExpired, parseExpiryDate } from '../utils/expiry';
 import { lookupCatalogByBarcode }                              from '../services/catalogLoader';
 import { formatEgp }         from '../utils/format';
@@ -115,7 +115,13 @@ export const SalesPage: React.FC = () => {
     setLookingUp(true);
 
     // 1️⃣ Check pharmacy stock first (O(log n))
-    const stockDrug = await getDrugByBarcode(barcode);
+    const stockMatches = await getDrugsByBarcode(barcode);
+    if (stockMatches.length > 1) {
+      setLookingUp(false);
+      setSearchResults(stockMatches);
+      return;
+    }
+    const stockDrug = stockMatches[0];
     if (stockDrug) {
       setLookingUp(false);
       if (blockIfExpired(stockDrug)) return;
@@ -159,9 +165,15 @@ export const SalesPage: React.FC = () => {
     const trimmed = q.trim();
     if (trimmed.length < 2) { setSearchResults([]); return; }
 
-    // Instant match when a scanned/typed barcode matches a drug in stock
+    // Instant match when a scanned/typed barcode matches drug(s) in stock
     if (trimmed.length >= 4 && !/\s/.test(trimmed)) {
-      const exactStock = await getDrugByBarcode(trimmed);
+      const exactMatches = await getDrugsByBarcode(trimmed);
+      if (exactMatches.length > 1) {
+        setSearchQuery('');
+        setSearchResults(exactMatches);
+        return;
+      }
+      const exactStock = exactMatches[0];
       if (exactStock) {
         setSearchQuery('');
         if (blockIfExpired(exactStock)) {
@@ -573,6 +585,7 @@ export const SalesPage: React.FC = () => {
                       {drug.nameAr && <span className="block text-xs text-slate-400">{drug.nameAr}</span>}
                       <span className={`text-xs ${isLowStock(drug) ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
                         {t.stockLabel}: {drug.stock}
+                        {drug.expiryDate ? ` · ${t.expShort}: ${drug.expiryDate}` : ''}
                       </span>
                     </div>
 

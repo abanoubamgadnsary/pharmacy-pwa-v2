@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { markBackupDone } from '../utils/backupReminder';
+import { saveFileWithPicker } from '../utils/saveFile';
 import { isLowStock } from '../utils/units';
 import { useNavigate }   from 'react-router-dom';
 import { Plus, Edit, Trash2, Download, Upload, AlertTriangle, Search } from 'lucide-react';
@@ -40,12 +41,14 @@ export const ManagementPage: React.FC = () => {
   const handleExport = async () => {
     try {
       const data = await exportData();
-      const url  = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-      const a    = document.createElement('a');
-      a.href     = url;
-      a.download = `pharmacy-backup-${format(new Date(), 'yyyy-MM-dd')}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const blob = new Blob([data], { type: 'application/json' });
+      const saved = await saveFileWithPicker(blob, {
+        suggestedName: `pharmacy-backup-${format(new Date(), 'yyyy-MM-dd')}.json`,
+        mimeType: 'application/json',
+        description: 'JSON Backup',
+        extensions: ['.json'],
+      });
+      if (!saved) return;
       markBackupDone();
       setMessage({ type: 'success', text: t.exportSuccess });
       setTimeout(() => setMessage(null), 3000);

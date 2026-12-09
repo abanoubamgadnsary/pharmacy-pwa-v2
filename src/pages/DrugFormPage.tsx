@@ -192,9 +192,9 @@ export const DrugFormPage: React.FC = () => {
       expiryDate: form.expiryDate,
     };
     try {
-      // Block a second drug with the same barcode (but let an untouched legacy duplicate be edited).
-      if (!isEdit || payload.barcode !== originalBarcode) {
-        if (await findOtherDrugWithBarcode(payload.barcode, id)) {
+      // Block a second batch with the exact same barcode AND expiry date.
+      if (!isEdit || payload.barcode !== originalBarcode || payload.expiryDate !== form.expiryDate) {
+        if (await findOtherDrugWithBarcode(payload.barcode, id, payload.expiryDate)) {
           setErrors({ barcode: t.barcodeExists });
           return;
         }
