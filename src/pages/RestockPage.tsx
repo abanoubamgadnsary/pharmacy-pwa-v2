@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { downloadCsv } from '../utils/csv';
 import { Link } from 'react-router-dom';
 import {
-  ClipboardList, Download, Printer, Search, PackageCheck, AlertTriangle,
+  ClipboardList, Download, Printer, Search, PackageCheck, AlertTriangle, Save,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
@@ -10,22 +10,41 @@ import { useLang } from '../contexts/LanguageContext';
 import { getReorderLines, buildReorderCsv, formatBoxes } from '../utils/restock';
 import { formatStockDisplay, stockInBoxes } from '../utils/units';
 import { format } from 'date-fns';
+import { useLowStockThreshold } from '../hooks/useLowStockThreshold';
+import { saveLowStockThreshold } from '../utils/dbOperations';
+import { isExpired } from '../utils/expiry';
 
 type Filter = 'all' | 'out';
 
 export const RestockPage: React.FC = () => {
   const { t, isRtl } = useLang();
   const drugs = useLiveQuery(() => db.drugs.toArray(), []) ?? [];
+  const batches = useLiveQuery(() => db.batches.toArray(), []) ?? [];
+  const savedThreshold = useLowStockThreshold();
 
-  const [threshold, setThreshold] = useState(10);
+  const [threshold, setThreshold] = useState(savedThreshold);
+  const [savingThreshold, setSavingThreshold] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [orderQty, setOrderQty] = useState<Record<string, number>>({});
 
-  const reorderLines = useMemo(
-    () => getReorderLines(drugs, threshold),
-    [drugs, threshold],
-  );
+  useEffect(() => setThreshold(savedThreshold), [savedThreshold]);
+
+  const saveThreshold = async () => {
+    setSavingThreshold(true);
+    try {
+      await saveLowStockThreshold(threshold);
+    } finally {
+      setSavingThreshold(false);
+    }
+  };
+
+  const sellableDrugs = useMemo(() => drugs.map((drug) => ({
+    ...drug,
+    stock: batches.filter((batch) => batch.drugId === drug.id && !isExpired(batch.expiryDate) && batch.quantity > 0)
+      .reduce((sum, batch) => sum + batch.quantity, 0),
+  })), [drugs, batches]);
+  const reorderLines = useMemo(() => getReorderLines(sellableDrugs, threshold), [sellableDrugs, threshold]);
 
   const filteredLines = useMemo(() => {
     let lines = reorderLines;
@@ -128,15 +147,20 @@ export const RestockPage: React.FC = () => {
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-slate-600">{t.restockThreshold}</label>
-          <select
+          <input
+            aria-label={t.restockThreshold}
+            type="number"
+            min="0"
+            max="10000"
+            step="1"
             value={threshold}
-            onChange={(e) => setThreshold(Number(e.target.value))}
+            onChange={(e) => setThreshold(Math.max(0, Math.min(10000, Number.parseInt(e.target.value, 10) || 0)))}
             className="field-input w-24 text-sm"
-          >
-            {[5, 10, 15, 20, 30].map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
+          />
+          <button onClick={saveThreshold} disabled={savingThreshold || threshold === savedThreshold}
+            className="secondary-btn py-2 text-xs disabled:opacity-50">
+            <Save className="h-3.5 w-3.5" /> {t.saveChanges}
+          </button>
         </div>
 
         <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">

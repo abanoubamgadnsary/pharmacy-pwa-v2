@@ -16,6 +16,7 @@ export type ReceiptLabels = {
   total: string;
   thankYou: string;
   pharmacyName: string;
+  invoice: string;
 };
 
 function escapeHtml(value: string): string {
@@ -33,6 +34,7 @@ export function buildReceiptHtml(
   labels: ReceiptLabels,
   formatMoney: (value: number) => string,
   isRtl: boolean,
+  invoiceId?: string,
 ): string {
   const dir = isRtl ? 'rtl' : 'ltr';
   const align = isRtl ? 'right' : 'left';
@@ -116,7 +118,7 @@ export function buildReceiptHtml(
     <div class="brand">${escapeHtml(labels.pharmacyName)}</div>
     <div class="title">${escapeHtml(labels.title)}</div>
   </div>
-  <div class="meta">${escapeHtml(labels.date)}: ${escapeHtml(dateStr)}</div>
+  <div class="meta">${escapeHtml(labels.date)}: ${escapeHtml(dateStr)}${invoiceId ? `<br>${escapeHtml(labels.invoice)}: ${escapeHtml(invoiceId)}` : ''}</div>
   <table>
     <thead>
       <tr>
@@ -145,10 +147,11 @@ export function printReceipt(
   labels: ReceiptLabels,
   formatMoney: (value: number) => string,
   isRtl: boolean,
+  invoiceId?: string,
 ): void {
   if (lines.length === 0) return;
 
-  const html = buildReceiptHtml(lines, total, soldAt, labels, formatMoney, isRtl);
+  const html = buildReceiptHtml(lines, total, soldAt, labels, formatMoney, isRtl, invoiceId);
   const popup = window.open('', '_blank', 'width=360,height=640');
   if (!popup) return;
 

@@ -6,7 +6,7 @@ import { BarcodeScanner } from "../components/BarcodeScanner";
 import { addDrug, updateDrug, getDrugById, findOtherDrugWithBarcode } from "../utils/dbOperations";
 import { parseExpiryDate } from "../utils/expiry";
 import { lookupCatalogByBarcode } from "../services/catalogLoader";
-import { DrugCatalog } from "../db";
+import { Drug, DrugCatalog } from "../db";
 import { useLang } from "../contexts/LanguageContext";
 
 type FormState = {
@@ -168,9 +168,11 @@ export const DrugFormPage: React.FC = () => {
     if (form.stripPrice !== "" && (+form.stripPrice < 0 || Number.isNaN(+form.stripPrice))) {
       e.stripPrice = t.priceMustBePositive;
     }
-    if (form.stock === "" || +form.stock < 0) e.stock = t.required;
-    if (!form.expiryDate) e.expiryDate = t.required;
-    else if (parseExpiryDate(form.expiryDate) === null) e.expiryDate = t.expiryInvalid;
+    if (!isEdit) {
+      if (form.stock === "" || +form.stock < 0) e.stock = t.required;
+      if (!form.expiryDate) e.expiryDate = t.required;
+      else if (parseExpiryDate(form.expiryDate) === null) e.expiryDate = t.expiryInvalid;
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -178,7 +180,7 @@ export const DrugFormPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
-    const payload = {
+    const payload: Omit<Drug, "id" | "createdAt"> = {
       barcode: form.barcode.trim(),
       name: form.name.trim(),
       nameAr: form.nameAr.trim(),
@@ -188,13 +190,13 @@ export const DrugFormPage: React.FC = () => {
       costPrice: form.costPrice === "" ? 0 : parseFloat(form.costPrice),
       stripsPerBox: Math.max(1, parseInt(form.stripsPerBox, 10) || 1),
       stripPrice: form.stripPrice === "" ? undefined : parseFloat(form.stripPrice),
-      stock: parseInt(form.stock),
-      expiryDate: form.expiryDate,
+      stock: isEdit ? 0 : parseInt(form.stock),
+      expiryDate: isEdit ? "" : form.expiryDate,
     };
     try {
       // Block a second batch with the exact same barcode AND expiry date.
-      if (!isEdit || payload.barcode !== originalBarcode || payload.expiryDate !== form.expiryDate) {
-        if (await findOtherDrugWithBarcode(payload.barcode, id, payload.expiryDate)) {
+      if (!isEdit || payload.barcode !== originalBarcode) {
+        if (await findOtherDrugWithBarcode(payload.barcode, id)) {
           setErrors({ barcode: t.barcodeExists });
           return;
         }
@@ -378,15 +380,18 @@ export const DrugFormPage: React.FC = () => {
           </div>
           <p className="text-xs text-slate-500 text-end -mt-2">{t.stripPriceHint}</p>
 
-          <div className="grid grid-cols-2 gap-4">
-            {field("stock", t.stockField, "number", { min: "0" })}
-            {field("expiryDate", t.expiryField, "text", {
-              placeholder: t.expiryPlaceholder,
-              inputMode: "numeric",
-              maxLength: 7,
-            })}
-          </div>
-          <p className="text-xs text-slate-500 text-end -mt-2">{t.stockInStripsHint}</p>
+          {!isEdit && <>
+            <div className="grid grid-cols-2 gap-4">
+              {field("stock", t.stockField, "number", { min: "0" })}
+              {field("expiryDate", t.expiryField, "text", {
+                placeholder: t.expiryPlaceholder,
+                inputMode: "numeric",
+                maxLength: 7,
+              })}
+            </div>
+            <p className="text-xs text-slate-500 text-end -mt-2">{t.stockInStripsHint}</p>
+          </>}
+          {isEdit && <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">{t.batchManagementHint}</p>}
 
           <button type="submit" className="primary-btn mt-2 w-full py-3">
             <Save className="w-5 h-5" />

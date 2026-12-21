@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DatabaseBackup, X } from 'lucide-react';
 import { db } from '../db';
 import { useLang } from '../contexts/LanguageContext';
-import { daysSinceBackup, shouldRemindBackup } from '../utils/backupReminder';
+import { BACKUP_UPDATED_EVENT, daysSinceBackup, shouldRemindBackup } from '../utils/backupReminder';
 
 const DISMISS_KEY = 'backup_reminder_dismissed';
 
@@ -21,6 +21,12 @@ export const BackupReminder: React.FC = () => {
   const [dismissed, setDismissed] = useState(() => {
     try { return sessionStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
   });
+  const [, setBackupRevision] = useState(0);
+  useEffect(() => {
+    const update = () => setBackupRevision((value) => value + 1);
+    window.addEventListener(BACKUP_UPDATED_EVENT, update);
+    return () => window.removeEventListener(BACKUP_UPDATED_EVENT, update);
+  }, []);
 
   if (dismissed || !shouldRemindBackup(!!hasData)) return null;
 

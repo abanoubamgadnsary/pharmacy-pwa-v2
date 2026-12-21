@@ -4,7 +4,7 @@ import { AlertTriangle, Calendar, ChevronRight } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { useLang } from '../contexts/LanguageContext';
-import { getExpiryAlerts, formatExpiryDisplay } from '../utils/expiry';
+import { getBatchExpiryAlerts, formatExpiryDisplay } from '../utils/expiry';
 
 const urgencyStyles = {
   expired:  'border-rose-300 bg-rose-50 text-rose-900',
@@ -15,7 +15,8 @@ const urgencyStyles = {
 export const ExpiryAlertsBanner: React.FC = () => {
   const { t, isRtl } = useLang();
   const drugs = useLiveQuery(() => db.drugs.toArray(), []) ?? [];
-  const alerts = getExpiryAlerts(drugs);
+  const batches = useLiveQuery(() => db.batches.toArray(), []) ?? [];
+  const alerts = getBatchExpiryAlerts(drugs, batches);
 
   if (alerts.length === 0) return null;
 
@@ -51,9 +52,9 @@ export const ExpiryAlertsBanner: React.FC = () => {
       </div>
 
       <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
-        {alerts.slice(0, 8).map(({ drug, days, urgency }) => (
+        {alerts.slice(0, 8).map(({ drug, batch, days, urgency }) => (
           <Link
-            key={drug.id}
+            key={batch.id}
             to={`/management/edit/${drug.id}`}
             className={`flex items-center justify-between gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 transition-colors
               ${urgency === 'expired' ? 'bg-rose-50/40' : ''}`}
@@ -61,12 +62,12 @@ export const ExpiryAlertsBanner: React.FC = () => {
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-900 truncate">{drug.name}</p>
               <p className="text-xs text-slate-500 truncate">
-                {drug.company} · {t.stockCol}: {drug.stock}
+                {drug.company} · {t.stockCol}: {batch.quantity}
               </p>
             </div>
             <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold ${urgencyStyles[urgency as keyof typeof urgencyStyles] ?? urgencyStyles.warning}`}>
               {urgency === 'expired' && <AlertTriangle className="inline h-3 w-3 me-1 -mt-0.5" />}
-              {formatExpiryDisplay(drug.expiryDate)} · {urgencyLabel(days, urgency)}
+              {formatExpiryDisplay(batch.expiryDate)} · {urgencyLabel(days, urgency)}
             </span>
           </Link>
         ))}

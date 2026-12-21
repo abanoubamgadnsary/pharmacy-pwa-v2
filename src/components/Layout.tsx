@@ -1,7 +1,9 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { isLowStock } from '../utils/units';
-import { daysUntilExpiry } from '../utils/expiry';
+import { useLowStockThreshold } from '../hooks/useLowStockThreshold';
+import { getBatchExpiryAlerts, isExpired } from '../utils/expiry';
 import { BackupReminder } from './BackupReminder';
+import { AutomaticBackup } from './AutomaticBackup';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -106,6 +108,8 @@ export const Layout: React.FC = () => {
   const { user, logout, isManager } = useAuth();
   const { paletteId, customColor, setPalette, setCustomColor } = useTheme();
   const drugs = useLiveQuery(() => db.drugs.toArray()) || [];
+  const batches = useLiveQuery(() => db.batches.toArray()) || [];
+  const lowStockThreshold = useLowStockThreshold();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showNotifications, setShowNotifications] = useState(false);
@@ -161,12 +165,14 @@ export const Layout: React.FC = () => {
     ).slice(0, 6);
   }, [drugs, searchQuery]);
 
-  const lowStock = useMemo(() => drugs.filter(d => d.stock > 0 && isLowStock(d)), [drugs]);
-  const outOfStock = useMemo(() => drugs.filter(d => d.stock === 0), [drugs]);
+  const sellableStock = (drug: Drug) => batches.filter((batch) => batch.drugId === drug.id && !isExpired(batch.expiryDate) && batch.quantity > 0)
+    .reduce((sum, batch) => sum + batch.quantity, 0);
+  const lowStock = useMemo(() => drugs.map((d) => ({ ...d, stock: sellableStock(d) })).filter(d => d.stock > 0 && isLowStock(d, lowStockThreshold)), [drugs, batches, lowStockThreshold]);
+  const outOfStock = useMemo(() => drugs.map((d) => ({ ...d, stock: sellableStock(d) })).filter(d => d.stock === 0), [drugs, batches]);
   const expiringSoon = useMemo(
-    // daysUntilExpiry understands MM/YYYY (valid through month-end); new Date("12/2026") would not.
-    () => drugs.filter(d => { const n = daysUntilExpiry(d.expiryDate); return n !== null && n >= 0 && n <= 30; }),
-    [drugs],
+    () => getBatchExpiryAlerts(drugs, batches).filter((a) => a.days >= 0)
+      .map(({ drug, batch }) => ({ ...drug, id: `${drug.id}:${batch.id}`, stock: batch.quantity, expiryDate: batch.expiryDate })),
+    [drugs, batches],
   );
   const alertCount = lowStock.length + outOfStock.length + expiringSoon.length;
 
@@ -361,6 +367,7 @@ export const Layout: React.FC = () => {
     <div className="min-h-screen text-slate-900 lg:flex"
       style={{ background: 'var(--ph-bg)' }}
       dir={isRtl ? 'rtl' : 'ltr'}>
+      {isManager && <AutomaticBackup />}
 
       {/* ── Desktop Sidebar ── */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:shrink-0">

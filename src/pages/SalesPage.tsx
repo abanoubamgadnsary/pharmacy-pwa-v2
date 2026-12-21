@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Camera, Search, Minus, Plus, Trash2, Pencil, Check,
   ShoppingBag, BookOpen, X, Receipt,
@@ -13,7 +14,7 @@ import { getDrugByBarcode, getDrugsByBarcode, searchDrugs, recordSales, addDrug 
 import { isExpired, parseExpiryDate } from '../utils/expiry';
 import { lookupCatalogByBarcode }                              from '../services/catalogLoader';
 import { formatEgp }         from '../utils/format';
-import { Drug, DrugCatalog } from '../db';
+import { db, Drug, DrugCatalog } from '../db';
 import { useLang }           from '../contexts/LanguageContext';
 import { useAuth }           from '../contexts/AuthContext';
 import {
@@ -49,6 +50,12 @@ type QuickAdd = {
 export const SalesPage: React.FC = () => {
   const { t, isRtl } = useLang();
   const { isManager } = useAuth();
+  const stockBatches = useLiveQuery(() => db.batches.toArray(), []) ?? [];
+  const sellableDrug = (drug: Drug): Drug => ({
+    ...drug,
+    stock: stockBatches.filter((batch) => batch.drugId === drug.id && !isExpired(batch.expiryDate) && batch.quantity > 0)
+      .reduce((sum, batch) => sum + batch.quantity, 0),
+  });
 
   const [searchQuery,    setSearchQuery]    = useState('');
   const [searchResults,  setSearchResults]  = useState<Drug[]>([]);
@@ -104,10 +111,11 @@ export const SalesPage: React.FC = () => {
 
   /** Expired stock must never be sold: show why, and tell the caller to stop. */
   const blockIfExpired = useCallback((drug: Drug): boolean => {
-    if (!isExpired(drug.expiryDate)) return false;
+    if (stockBatches.some((batch) => batch.drugId === drug.id && !isExpired(batch.expiryDate) && batch.quantity > 0)) return false;
+    if (drug.stock === 0) return false;
     showMsg('error', t.drugExpiredCannotSell(drug.name));
     return true;
-  }, [t]);
+  }, [stockBatches, t]);
 
   // ── Barcode scan ────────────────────────────────────────────────────────
   const handleBarcodeScan = useCallback(async (barcode: string) => {
@@ -124,11 +132,11 @@ export const SalesPage: React.FC = () => {
     const stockDrug = stockMatches[0];
     if (stockDrug) {
       setLookingUp(false);
-      if (blockIfExpired(stockDrug)) return;
+      const available = sellableDrug(stockDrug);
       if (hasStripBoxChoice(stockDrug)) {
-        setSearchResults([stockDrug]);
-      } else if (maxSellQty(stockDrug, 'box') >= 1) {
-        addToCart(stockDrug, 1, 'box', getUnitPrice(stockDrug, 'box'));
+        setSearchResults([available]);
+      } else if (maxSellQty(available, 'box') >= 1) {
+        addToCart(available, 1, 'box', getUnitPrice(available, 'box'));
       } else {
         showMsg('error', t.onlyInStock(stockDrug.name, 0));
       }
@@ -156,7 +164,7 @@ export const SalesPage: React.FC = () => {
     } else {
       showMsg('error', t.cashierNoAdd);
     }
-  }, [blockIfExpired, isManager, t]);
+  }, [blockIfExpired, isManager, t, stockBatches]);
 
   // ── Manual search & instant barcode scan ────────────────────────────────
   const handleSearch = useCallback(async (q: string) => {
@@ -176,15 +184,12 @@ export const SalesPage: React.FC = () => {
       const exactStock = exactMatches[0];
       if (exactStock) {
         setSearchQuery('');
-        if (blockIfExpired(exactStock)) {
-          setSearchResults([]);
-          return;
-        }
+        const available = sellableDrug(exactStock);
         if (hasStripBoxChoice(exactStock)) {
-          setSearchResults([exactStock]);
-        } else if (maxSellQty(exactStock, 'box') >= 1) {
+          setSearchResults([available]);
+        } else if (maxSellQty(available, 'box') >= 1) {
           setSearchResults([]);
-          addToCart(exactStock, 1, 'box', getUnitPrice(exactStock, 'box'));
+          addToCart(available, 1, 'box', getUnitPrice(available, 'box'));
         } else {
           setSearchResults([exactStock]);
           showMsg('error', t.onlyInStock(exactStock.name, 0));
@@ -206,7 +211,7 @@ export const SalesPage: React.FC = () => {
         void handleBarcodeScan(trimmed);
       }, 180);
     }
-  }, [blockIfExpired, handleBarcodeScan]);
+  }, [blockIfExpired, handleBarcodeScan, stockBatches]);
 
   // ── Quick-add: save drug from catalog + add to cart ─────────────────────
   const handleQuickAddSave = async () => {
@@ -260,13 +265,13 @@ export const SalesPage: React.FC = () => {
   };
 
   const quickAddUnit = (drug: Drug, unit: SaleUnit) => {
-    if (blockIfExpired(drug)) return;
-    const maxQ = maxSellQty(drug, unit);
+    const available = sellableDrug(drug);
+    const maxQ = maxSellQty(available, unit);
     if (maxQ < 1) {
       showMsg('error', t.onlyInStock(drug.name, maxQ));
       return;
     }
-    addToCart(drug, 1, unit, getUnitPrice(drug, unit));
+    addToCart(available, 1, unit, getUnitPrice(available, unit));
   };
 
   const setDrugUnitQty = (drug: Drug, unit: SaleUnit, nextQty: number) => {
@@ -302,17 +307,24 @@ export const SalesPage: React.FC = () => {
   const addToCart = (drug: Drug, qty: number, saleUnit: SaleUnit, unitPrice: number) => {
     const lineKey = `${drug.id}:${saleUnit}`;
     setCart((prev) => {
+      const available = sellableDrug(drug);
+      const otherUnit: SaleUnit = saleUnit === 'box' ? 'strip' : 'box';
+      const otherQty = prev.find((line) => line.drug.id === drug.id && line.saleUnit === otherUnit)?.qty ?? 0;
+      const maxQ = saleUnit === 'box'
+        ? maxBoxesGivenStrips(available, otherQty)
+        : maxStripsGivenBoxes(available, otherQty);
       const ex = prev.find((l) => l.lineKey === lineKey);
       if (ex) {
         const merged = ex.qty + qty;
-        const maxQ = maxSellQty(drug, saleUnit);
         const nextQty = Math.min(merged, maxQ);
         if (nextQty <= 0) return prev;
         return prev.map((l) =>
           l.lineKey === lineKey ? { ...l, qty: nextQty } : l,
         );
       }
-      return [...prev, { drug, qty, saleUnit, unitPrice, lineKey }];
+      const nextQty = Math.min(qty, maxQ);
+      if (nextQty <= 0) return prev;
+      return [...prev, { drug: available, qty: nextQty, saleUnit, unitPrice, lineKey }];
     });
     setSearchQuery('');
     setSearchResults([]);
@@ -332,7 +344,7 @@ export const SalesPage: React.FC = () => {
     setCart((p) =>
       p.map((l) => {
         if (l.lineKey !== lineKey) return l;
-        const maxQ = maxSellQty(l.drug, l.saleUnit);
+        const maxQ = maxSellQty(sellableDrug(l.drug), l.saleUnit);
         return { ...l, qty: Math.min(qty, maxQ) };
       }),
     );
@@ -349,10 +361,10 @@ export const SalesPage: React.FC = () => {
     if (!cart.length) return;
     const over = cart.find((l) => {
       const need = stripsToDeduct(l.qty, l.saleUnit, l.drug);
-      return need > l.drug.stock;
+      return need > sellableDrug(l.drug).stock;
     });
     if (over) {
-      showMsg('error', t.onlyInStock(over.drug.name, maxSellQty(over.drug, over.saleUnit)));
+      showMsg('error', t.onlyInStock(over.drug.name, maxSellQty(sellableDrug(over.drug), over.saleUnit)));
       return;
     }
     setCompleting(true);
@@ -368,7 +380,7 @@ export const SalesPage: React.FC = () => {
       const total = cartTotal;
 
       // One transaction for the whole cart: all lines are saved, or none.
-      await recordSales(
+      const transactionId = await recordSales(
         cart.map(({ drug, qty, saleUnit, unitPrice }) => ({
           drugId: drug.id,
           drugName: drug.name,
@@ -379,7 +391,7 @@ export const SalesPage: React.FC = () => {
         })),
       );
 
-      setCompletedReceipt({ lines: receiptLines, total, soldAt });
+      setCompletedReceipt({ id: transactionId, lines: receiptLines, total, soldAt });
       showMsg('success', t.saleComplete(cart.length, formatEgp(total)));
       setCart([]);
     } catch (err) {
@@ -572,9 +584,10 @@ export const SalesPage: React.FC = () => {
           {searchResults.length > 0 && (
             <div className="panel overflow-hidden divide-y divide-slate-100">
               {searchResults.map((drug) => {
+                const available = sellableDrug(drug);
                 const multiUnit = hasStripBoxChoice(drug);
-                const canBox = maxSellQty(drug, 'box') >= 1;
-                const canStrip = maxSellQty(drug, 'strip') >= 1;
+                const canBox = maxSellQty(available, 'box') >= 1;
+                const canStrip = maxSellQty(available, 'strip') >= 1;
                 return (
                   <div
                     key={drug.id}
@@ -584,7 +597,7 @@ export const SalesPage: React.FC = () => {
                       <span className="block font-semibold text-slate-900 text-sm">{drug.name}</span>
                       {drug.nameAr && <span className="block text-xs text-slate-400">{drug.nameAr}</span>}
                       <span className={`text-xs ${isLowStock(drug) ? 'text-rose-600 font-semibold' : 'text-slate-400'}`}>
-                        {t.stockLabel}: {drug.stock}
+                        {t.stockLabel}: {available.stock}
                         {drug.expiryDate ? ` · ${t.expShort}: ${drug.expiryDate}` : ''}
                       </span>
                     </div>
@@ -647,12 +660,13 @@ export const SalesPage: React.FC = () => {
                 <p className="text-sm">{t.cartEmpty}</p>
               </div>
             ) : cart.map(({ drug, qty, saleUnit, unitPrice, lineKey }) => {
+              const available = sellableDrug(drug);
               const multiUnit = hasStripBoxChoice(drug);
               const otherUnit: SaleUnit = saleUnit === 'box' ? 'strip' : 'box';
               const boxQty = cart.find((l) => l.drug.id === drug.id && l.saleUnit === 'box')?.qty ?? 0;
               const stripQty = cart.find((l) => l.drug.id === drug.id && l.saleUnit === 'strip')?.qty ?? 0;
-              const maxBoxQ = maxBoxesGivenStrips(drug, stripQty);
-              const maxStripQ = maxStripsGivenBoxes(drug, boxQty);
+              const maxBoxQ = maxBoxesGivenStrips(available, stripQty);
+              const maxStripQ = maxStripsGivenBoxes(available, boxQty);
               const maxQ = saleUnit === 'box' ? maxBoxQ : maxStripQ;
               const hasOtherInCart = cart.some((l) => l.drug.id === drug.id && l.saleUnit === otherUnit);
               const canAddOther = otherUnit === 'box' ? maxBoxQ >= 1 : maxStripQ >= 1;

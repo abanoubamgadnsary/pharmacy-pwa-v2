@@ -3,6 +3,7 @@ export type BackupStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 const KEY = 'last_backup_at';
 export const BACKUP_REMINDER_DAYS = 7;
+export const BACKUP_UPDATED_EVENT = 'medisol-backup-updated';
 
 function defaultStore(): BackupStore | null {
   try {
@@ -13,7 +14,16 @@ function defaultStore(): BackupStore | null {
 }
 
 export function markBackupDone(now = new Date(), store: BackupStore | null = defaultStore()): void {
-  try { store?.setItem(KEY, now.toISOString()); } catch { /* ignore */ }
+  try {
+    store?.setItem(KEY, now.toISOString());
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(BACKUP_UPDATED_EVENT));
+  } catch { /* ignore */ }
+}
+
+export function lastBackupAt(store: BackupStore | null = defaultStore()): Date | null {
+  const raw = store?.getItem(KEY);
+  const value = raw ? new Date(raw) : null;
+  return value && !Number.isNaN(value.getTime()) ? value : null;
 }
 
 /** Whole days since the last export, or null if there never was one. */

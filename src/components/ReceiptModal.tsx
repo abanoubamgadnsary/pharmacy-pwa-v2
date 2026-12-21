@@ -5,6 +5,7 @@ import { formatEgp } from '../utils/format';
 import { useLang } from '../contexts/LanguageContext';
 
 export type CompletedReceipt = {
+  id: string;
   lines: ReceiptLine[];
   total: number;
   soldAt: Date;
@@ -28,10 +29,11 @@ export const ReceiptModal: React.FC<Props> = ({ receipt, onClose }) => {
     total: t.total,
     thankYou: t.receiptThankYou,
     pharmacyName: t.pharmacyName,
+    invoice: t.receiptInvoice,
   };
 
   const handlePrint = () => {
-    printReceipt(receipt.lines, receipt.total, receipt.soldAt, labels, formatEgp, isRtl);
+    printReceipt(receipt.lines, receipt.total, receipt.soldAt, labels, formatEgp, isRtl, receipt.id);
   };
 
   return (
@@ -45,6 +47,7 @@ export const ReceiptModal: React.FC<Props> = ({ receipt, onClose }) => {
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm space-y-2 max-h-64 overflow-y-auto">
+          <p className="text-xs text-slate-500">{t.receiptInvoice}: <span className="font-mono">{receipt.id}</span></p>
           {receipt.lines.map((line, i) => (
             <div key={i} className="flex justify-between gap-3">
               <div className="min-w-0 text-end">

@@ -16,12 +16,11 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, Sale, Drug } from "../db";
+import { db, Sale, SaleTransaction, SaleReturn, Drug } from "../db";
 import {
-  getSalesByDateRange,
   getLowStockDrugs,
   getExpiringSoonDrugs,
-  voidSale,
+  returnSaleTransaction,
 } from "../utils/dbOperations";
 import { formatEgp } from "../utils/format";
 import {
@@ -45,6 +44,8 @@ import {
 } from "date-fns";
 import { arEG } from "date-fns/locale";
 import { computeProfitByDrug, computeProfitSummary } from "../utils/profit";
+import { getStockRetailValue } from "../utils/units";
+import { useLowStockThreshold } from "../hooks/useLowStockThreshold";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Tab = "overview" | "history" | "inventory" | "topDrugs" | "profit";
@@ -69,6 +70,7 @@ export const ReportsPage: React.FC = () => {
   const { t, lang, isRtl } = useLang();
   const { can } = useAuth();
   const ar = lang === "ar";
+  const lowStockThreshold = useLowStockThreshold();
 
   const presetLabel = (key: Preset): string => {
     if (key === "today") return t.presetToday;
@@ -88,44 +90,86 @@ export const ReportsPage: React.FC = () => {
 
   const allDrugs =
     useLiveQuery(() => db.drugs.toArray(), [], [] as Drug[]) ?? [];
-  const allSales =
-    useLiveQuery(() => db.sales.toArray(), [], [] as Sale[]) ?? [];
-
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [preset, setPreset] = useState<Preset>("month");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
-  const [filtered, setFiltered] = useState<Sale[]>([]);
   const [lowDrugs, setLowDrugs] = useState<Drug[]>([]);
   const [expDrugs, setExpDrugs] = useState<Drug[]>([]);
   const [histSearch, setHistSearch] = useState("");
-  const [saleToVoid, setSaleToVoid] = useState<Sale | null>(null);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [saleToVoid, setSaleToVoid] = useState<SaleTransaction | null>(null);
   const [voidMessage, setVoidMessage] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
   const [voiding, setVoiding] = useState(false);
 
-  // Load filtered sales + alerts whenever period or allSales changes
+  const [rangeStart, rangeEnd] = useMemo(
+    () => presetRange(preset, customStart, customEnd),
+    [preset, customStart, customEnd],
+  );
+  const filtered = useLiveQuery(
+    () => db.sales.where("soldAt").between(rangeStart, rangeEnd, true, true).toArray(),
+    [rangeStart.getTime(), rangeEnd.getTime()],
+    [] as Sale[],
+  ) ?? [];
+  const allTransactions = useLiveQuery(
+    () => db.saleTransactions.where("soldAt").between(rangeStart, rangeEnd, true, true).toArray(),
+    [rangeStart.getTime(), rangeEnd.getTime()],
+    [] as SaleTransaction[],
+  ) ?? [];
+  const transactionIdsKey = allTransactions.map((item) => item.id).sort().join("|");
+  const rangeReturns = useLiveQuery(
+    () => transactionIdsKey
+      ? db.saleReturns.where("transactionId").anyOf(transactionIdsKey.split("|")).toArray()
+      : Promise.resolve([] as SaleReturn[]),
+    [transactionIdsKey],
+    [] as SaleReturn[],
+  ) ?? [];
+  const returnedIds = useMemo(() => new Set(rangeReturns.map((item) => item.transactionId)), [rangeReturns]);
+
+  const chartEnd = useMemo(() => endOfDay(new Date()), []);
+  const chartStart = useMemo(() => startOfDay(subDays(chartEnd, 6)), [chartEnd]);
+  const chartTransactions = useLiveQuery(
+    () => db.saleTransactions.where("soldAt").between(chartStart, chartEnd, true, true).toArray(),
+    [chartStart.getTime(), chartEnd.getTime()],
+    [] as SaleTransaction[],
+  ) ?? [];
+  const chartIdsKey = chartTransactions.map((item) => item.id).sort().join("|");
+  const chartReturns = useLiveQuery(
+    () => chartIdsKey
+      ? db.saleReturns.where("transactionId").anyOf(chartIdsKey.split("|")).toArray()
+      : Promise.resolve([] as SaleReturn[]),
+    [chartIdsKey],
+    [] as SaleReturn[],
+  ) ?? [];
+  const chartReturnedIds = useMemo(() => new Set(chartReturns.map((item) => item.transactionId)), [chartReturns]);
+
+  // Inventory alerts follow the saved pharmacy threshold.
   useEffect(() => {
-    const [s, e] = presetRange(preset, customStart, customEnd);
-    getSalesByDateRange(s, e).then(setFiltered);
-    getLowStockDrugs(10).then(setLowDrugs);
+    getLowStockDrugs(lowStockThreshold).then(setLowDrugs);
     getExpiringSoonDrugs(30).then(setExpDrugs);
-  }, [preset, customStart, customEnd, allSales]);
+  }, [lowStockThreshold]);
+
+  const activeFiltered = useMemo(
+    () => filtered.filter((sale) => !returnedIds.has(sale.transactionId)),
+    [filtered, returnedIds],
+  );
 
   // ── KPIs ────────────────────────────────────────────────────────────────────
-  const totalRevenue = filtered.reduce((s, x) => s + x.totalPrice, 0);
-  const totalQty = filtered.reduce((s, x) => s + x.quantity, 0);
-  const avgSale = filtered.length ? totalRevenue / filtered.length : 0;
-  const totalValue = allDrugs.reduce((s, d) => s + d.stock * d.price, 0);
+  const totalRevenue = activeFiltered.reduce((s, x) => s + x.totalPrice, 0);
+  const totalQty = activeFiltered.reduce((s, x) => s + x.quantity, 0);
+  const activeInvoiceCount = new Set(activeFiltered.map((sale) => sale.transactionId)).size;
+  const avgSale = activeInvoiceCount ? totalRevenue / activeInvoiceCount : 0;
+  const totalValue = allDrugs.reduce((sum, drug) => sum + getStockRetailValue(drug), 0);
 
   // ── 7-day chart data ────────────────────────────────────────────────────────
   const chart7 = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
       const day = subDays(new Date(), 6 - i);
       const label = format(day, "EEE", { locale: ar ? arEG : undefined });
-      const total = allSales
+      const total = chartTransactions.filter((sale) => !chartReturnedIds.has(sale.id))
         .filter(
           (s) =>
             format(new Date(s.soldAt), "yyyy-MM-dd") ===
@@ -134,14 +178,14 @@ export const ReportsPage: React.FC = () => {
         .reduce((sum, s) => sum + s.totalPrice, 0);
       return { label, total, date: format(day, "dd/MM") };
     });
-  }, [allSales, ar]);
+  }, [chartTransactions, ar, chartReturnedIds]);
 
   const maxChart = Math.max(...chart7.map((d) => d.total), 1);
 
   // ── Top drugs ───────────────────────────────────────────────────────────────
   const topDrugs: TopLine[] = useMemo(() => {
     const map = new Map<string, TopLine>();
-    filtered.forEach((s) => {
+    activeFiltered.forEach((s) => {
       const curr = map.get(s.drugName) ?? {
         name: s.drugName,
         qty: 0,
@@ -154,18 +198,18 @@ export const ReportsPage: React.FC = () => {
       });
     });
     return [...map.values()].sort((a, b) => b.qty - a.qty).slice(0, 10);
-  }, [filtered]);
+  }, [activeFiltered]);
 
   const maxQty = Math.max(...topDrugs.map((d) => d.qty), 1);
 
   const profitSummary = useMemo(
-    () => computeProfitSummary(filtered, allDrugs),
-    [filtered, allDrugs],
+    () => computeProfitSummary(activeFiltered, allDrugs),
+    [activeFiltered, allDrugs],
   );
 
   const profitByDrug = useMemo(
-    () => computeProfitByDrug(filtered, allDrugs),
-    [filtered, allDrugs],
+    () => computeProfitByDrug(activeFiltered, allDrugs),
+    [activeFiltered, allDrugs],
   );
 
   const maxDrugProfit = Math.max(...profitByDrug.map((d) => d.profit), 1);
@@ -175,7 +219,7 @@ export const ReportsPage: React.FC = () => {
     const map = new Map<string, number>();
     allDrugs.forEach((d) => {
       if (!d.company) return;
-      map.set(d.company, (map.get(d.company) ?? 0) + d.stock * d.price);
+      map.set(d.company, (map.get(d.company) ?? 0) + getStockRetailValue(d));
     });
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   }, [allDrugs]);
@@ -189,15 +233,39 @@ export const ReportsPage: React.FC = () => {
     return filtered.filter((s) => s.drugName.toLowerCase().includes(q));
   }, [filtered, histSearch]);
 
+  const historyTransactions = useMemo(() => {
+    const matchingIds = new Set(historyRows.map((sale) => sale.transactionId));
+    const linesByTransaction = new Map<string, Sale[]>();
+    filtered.filter((sale) => matchingIds.has(sale.transactionId)).forEach((sale) => {
+      const lines = linesByTransaction.get(sale.transactionId) ?? [];
+      lines.push(sale);
+      linesByTransaction.set(sale.transactionId, lines);
+    });
+    const headers = new Map(allTransactions.map((item) => [item.id, item]));
+    return [...linesByTransaction.entries()].map(([id, lines]) => {
+      const header = headers.get(id);
+      return { id, lines, soldAt: header?.soldAt ?? lines[0].soldAt,
+        totalPrice: header?.totalPrice ?? lines.reduce((sum, sale) => sum + sale.totalPrice, 0),
+        lineCount: header?.lineCount ?? lines.length, returned: returnedIds.has(id) };
+    }).sort((a, b) => b.soldAt.getTime() - a.soldAt.getTime());
+  }, [historyRows, filtered, allTransactions, returnedIds]);
+  const HISTORY_PAGE_SIZE = 50;
+  const historyPageCount = Math.max(1, Math.ceil(historyTransactions.length / HISTORY_PAGE_SIZE));
+  const visibleTransactions = historyTransactions.slice(historyPage * HISTORY_PAGE_SIZE, (historyPage + 1) * HISTORY_PAGE_SIZE);
+
+  useEffect(() => setHistoryPage(0), [histSearch, preset, customStart, customEnd]);
+
   const exportCSV = () => {
     const csv = buildCsv([
-      ["Date", "Drug", "Qty", "Unit Price", "Total"],
+      ["Invoice", "Date", "Drug", "Qty", "Unit Price", "Total", "Status"],
       ...historyRows.map((s) => [
+        s.transactionId,
         format(new Date(s.soldAt), "yyyy-MM-dd HH:mm"),
         s.drugName,
         s.quantity,
         s.unitPrice,
         s.totalPrice,
+        returnedIds.has(s.transactionId) ? t.returnedLabel : "",
       ]),
     ]);
     downloadCsv(`sales-${format(new Date(), "yyyy-MM-dd")}.csv`, csv);
@@ -224,7 +292,7 @@ export const ReportsPage: React.FC = () => {
     if (!saleToVoid) return;
     setVoiding(true);
     try {
-      await voidSale(saleToVoid.id);
+      await returnSaleTransaction(saleToVoid.id);
       setSaleToVoid(null);
       setVoidMessage({ type: "success", text: t.voidSaleSuccess });
       setTimeout(() => setVoidMessage(null), 3000);
@@ -346,13 +414,13 @@ export const ReportsPage: React.FC = () => {
               color="bg-emerald-500"
               label={t.totalRevenueKpi}
               value={formatEgp(totalRevenue)}
-              sub={`${filtered.length} ${t.invoices}`}
+              sub={`${activeInvoiceCount} ${t.invoices}`}
             />
             <KpiCard
               icon={ShoppingBag}
               color="bg-blue-500"
               label={t.transactionsKpi}
-              value={String(filtered.length)}
+              value={String(activeInvoiceCount)}
               sub={t.salesWord}
             />
             <KpiCard
@@ -595,7 +663,7 @@ export const ReportsPage: React.FC = () => {
               {t.print}
             </button>
             <span className="text-xs text-slate-400">
-              {historyRows.length} {t.records}
+              {historyTransactions.length} {t.invoices}
             </span>
           </div>
 
@@ -603,15 +671,15 @@ export const ReportsPage: React.FC = () => {
           <div className="flex gap-4 rounded-lg border border-slate-200 bg-slate-50 px-5 py-3 text-sm">
             <span className="text-slate-500">{t.totalLabel}</span>
             <span className="font-bold text-emerald-700">
-              {formatEgp(historyRows.reduce((s, x) => s + x.totalPrice, 0))}
+              {formatEgp(historyTransactions.filter((item) => !item.returned).reduce((sum, item) => sum + item.totalPrice, 0))}
             </span>
             <span className="text-slate-300">|</span>
             <span className="text-slate-500">{t.invoicesLabel}</span>
-            <span className="font-bold">{historyRows.length}</span>
+            <span className="font-bold">{historyTransactions.length}</span>
             <span className="text-slate-300">|</span>
             <span className="text-slate-500">{t.itemsLabel}</span>
             <span className="font-bold">
-              {historyRows.reduce((s, x) => s + x.quantity, 0)}
+              {historyTransactions.filter((item) => !item.returned).reduce((sum, item) => sum + item.lines.reduce((qty, line) => qty + line.quantity, 0), 0)}
             </span>
           </div>
 
@@ -620,15 +688,15 @@ export const ReportsPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>{t.dateTime}</th>
-                  <th>{t.drugName}</th>
-                  <th>{t.quantity}</th>
-                  <th>{t.unitPrice}</th>
+                  <th>{t.receiptInvoice}</th>
+                  <th>{t.itemsLabel}</th>
                   <th>{t.totalCol}</th>
+                  <th>{t.status}</th>
                   <th>{t.actions}</th>
                 </tr>
               </thead>
               <tbody>
-                {historyRows.length === 0 ? (
+                {historyTransactions.length === 0 ? (
                   <tr>
                     <td
                       colSpan={6}
@@ -638,27 +706,28 @@ export const ReportsPage: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  historyRows.slice(0, 100).map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50">
+                  visibleTransactions.map((transaction) => (
+                    <tr key={transaction.id} className={`align-top hover:bg-slate-50 ${transaction.returned ? 'opacity-60' : ''}`}>
                       <td className="text-xs text-slate-400">
-                        {format(new Date(s.soldAt), "dd/MM/yyyy HH:mm")}
-                      </td>
-                      <td className="font-medium text-slate-900">
-                        {s.drugName}
+                        {format(new Date(transaction.soldAt), "dd/MM/yyyy HH:mm")}
                       </td>
                       <td>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold">
-                          ×{s.quantity}
-                        </span>
+                        <span className="font-mono text-xs text-slate-500" title={transaction.id}>{transaction.id.slice(0, 12)}</span>
+                        <details className="mt-1">
+                          <summary className="cursor-pointer text-sm font-semibold text-slate-800">{transaction.lineCount} {t.itemsLabel}</summary>
+                          <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                            {transaction.lines.map((line) => <li key={line.id}>{line.drugName} · ×{line.quantity} · {formatEgp(line.totalPrice)}</li>)}
+                          </ul>
+                        </details>
                       </td>
-                      <td>{formatEgp(s.unitPrice)}</td>
                       <td className="font-semibold text-emerald-600">
-                        {formatEgp(s.totalPrice)}
+                        {formatEgp(transaction.totalPrice)}
                       </td>
+                      <td>{transaction.returned ? t.returnedLabel : t.completedLabel}</td>
                       <td>
-                        {can("sales.void") && (
+                        {can("sales.void") && !transaction.returned && (
                           <button
-                            onClick={() => setSaleToVoid(s)}
+                            onClick={() => setSaleToVoid({ id: transaction.id, soldAt: transaction.soldAt, totalPrice: transaction.totalPrice, lineCount: transaction.lineCount })}
                             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50"
                             title={t.voidSale}
                           >
@@ -673,10 +742,14 @@ export const ReportsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
-          {historyRows.length > 100 && (
-            <p className="text-center text-xs text-slate-400">
-              {t.showingFirst100(historyRows.length)}
-            </p>
+          {historyTransactions.length > HISTORY_PAGE_SIZE && (
+            <div className="flex items-center justify-center gap-3 text-xs text-slate-500">
+              <button className="secondary-btn py-1.5" disabled={historyPage === 0}
+                onClick={() => setHistoryPage((page) => Math.max(0, page - 1))}>{t.previousPage}</button>
+              <span>{t.showingPage(historyPage + 1, historyPageCount)}</span>
+              <button className="secondary-btn py-1.5" disabled={historyPage + 1 >= historyPageCount}
+                onClick={() => setHistoryPage((page) => Math.min(historyPageCount - 1, page + 1))}>{t.nextPage}</button>
+            </div>
           )}
         </div>
       )}
@@ -1191,7 +1264,7 @@ export const ReportsPage: React.FC = () => {
               {t.voidSaleTitle}
             </h3>
             <p className="text-slate-600 mb-6">
-              {t.voidSaleMsg(saleToVoid.drugName, saleToVoid.quantity)}
+              {t.returnInvoiceConfirm(saleToVoid.id, formatEgp(saleToVoid.totalPrice))}
             </p>
             <div className="flex gap-3">
               <button

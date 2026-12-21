@@ -18,8 +18,18 @@ export interface Drug {
   createdAt: Date;
 }
 
+export interface DrugBatch {
+  id: string;
+  drugId: string;
+  quantity: number;
+  expiryDate: string;
+  costPrice: number;
+  receivedAt: Date;
+}
+
 export interface Sale {
   id: string;
+  transactionId: string;
   drugId: string;
   drugName: string;
   quantity: number;
@@ -27,8 +37,31 @@ export interface Sale {
   unitCost?: number;
   saleUnit?: 'box' | 'strip';
   stripsDeducted?: number;
+  batchAllocations?: { batchId: string; quantity: number }[];
   totalPrice: number;
   soldAt: Date;
+}
+
+export interface SaleTransaction {
+  id: string;
+  soldAt: Date;
+  totalPrice: number;
+  lineCount: number;
+}
+
+export interface SaleReturnLine {
+  saleId: string;
+  quantity: number;
+  stripsRestored: number;
+  batchAllocations?: { batchId: string; quantity: number }[];
+}
+
+export interface SaleReturn {
+  id: string;
+  transactionId: string;
+  returnedAt: Date;
+  refundTotal: number;
+  lines: SaleReturnLine[];
 }
 
 export interface DrugCatalog {
@@ -57,6 +90,11 @@ export interface AppSetting {
   value: string;
 }
 
+export interface BackupTarget {
+  id: "automatic";
+  handle: unknown;
+}
+
 const DB_RESET_FLAG = "pharmacy_db_reset_attempted";
 const CATALOG_VERSION_KEY = "catalog_version";
 
@@ -66,6 +104,10 @@ export class PharmacyDB extends Dexie {
   catalog!: Table<DrugCatalog>;
   users!: Table<AppUser>;
   settings!: Table<AppSetting>;
+  batches!: Table<DrugBatch>;
+  saleTransactions!: Table<SaleTransaction>;
+  saleReturns!: Table<SaleReturn>;
+  backupTargets!: Table<BackupTarget>;
 
   constructor() {
     super("PharmacyDB");
@@ -161,6 +203,55 @@ export class PharmacyDB extends Dexie {
       drugs_v4: null,
       sales_v4: null,
     });
+
+    // v8 — preserve the old single stock/expiry pair as an opening batch.
+    this.version(8)
+      .stores({ batches: "id, drugId, expiryDate, receivedAt" })
+      .upgrade(async (tx) => {
+        const drugs = await tx.table("drugs").toArray();
+        const batches: DrugBatch[] = drugs
+          .filter((drug: Drug) => drug.stock > 0)
+          .map((drug: Drug) => ({
+            id: `opening-${drug.id}`,
+            drugId: drug.id,
+            quantity: drug.stock,
+            expiryDate: drug.expiryDate,
+            costPrice: drug.costPrice ?? 0,
+            receivedAt: drug.createdAt ?? new Date(),
+          }));
+        if (batches.length) await tx.table("batches").bulkPut(batches);
+      });
+
+    // v9 — group historical sale lines into durable invoices and keep return history.
+    this.version(9)
+      .stores({
+        sales: "id, transactionId, drugId, soldAt",
+        saleTransactions: "id, soldAt",
+        saleReturns: "id, transactionId, returnedAt",
+      })
+      .upgrade(async (tx) => {
+        const rows = await tx.table("sales").toArray();
+        const groups = new Map<string, Sale[]>();
+        for (const row of rows as Sale[]) {
+          const date = row.soldAt instanceof Date ? row.soldAt : new Date(row.soldAt);
+          const transactionId = `legacy-${date.getTime()}`;
+          row.transactionId = transactionId;
+          const group = groups.get(transactionId) ?? [];
+          group.push(row);
+          groups.set(transactionId, group);
+        }
+        const headers: SaleTransaction[] = [...groups.entries()].map(([id, group]) => ({
+          id,
+          soldAt: group[0].soldAt,
+          totalPrice: group.reduce((sum, sale) => sum + sale.totalPrice, 0),
+          lineCount: group.length,
+        }));
+        if (rows.length) await tx.table("sales").bulkPut(rows);
+        if (headers.length) await tx.table("saleTransactions").bulkPut(headers);
+      });
+
+    // v10 — persist an optional user-selected folder handle for automatic backups.
+    this.version(10).stores({ backupTargets: "id" });
   }
 }
 

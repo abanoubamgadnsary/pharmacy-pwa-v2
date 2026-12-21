@@ -1,4 +1,4 @@
-import { Drug } from '../db';
+import { Drug, DrugBatch } from '../db';
 
 export type ExpiryUrgency = 'expired' | 'critical' | 'warning' | 'ok';
 
@@ -7,6 +7,20 @@ export type ExpiryAlert = {
   days: number;
   urgency: ExpiryUrgency;
 };
+
+export type BatchExpiryAlert = { drug: Drug; batch: DrugBatch; days: number; urgency: ExpiryUrgency };
+
+export function getBatchExpiryAlerts(drugs: Drug[], batches: DrugBatch[], withinDays = 30, now = new Date()): BatchExpiryAlert[] {
+  const byId = new Map(drugs.map((drug) => [drug.id, drug]));
+  return batches.flatMap((batch) => {
+    const drug = byId.get(batch.drugId);
+    if (!drug || batch.quantity <= 0) return [];
+    const days = daysUntilExpiry(batch.expiryDate, now);
+    if (days === null) return [];
+    const urgency = getExpiryUrgency(days);
+    return urgency === 'expired' || days <= withinDays ? [{ drug, batch, days, urgency }] : [];
+  }).sort((a, b) => a.days - b.days);
+}
 
 /** Parse MM/YYYY or ISO expiry strings. Month-end is used for MM/YYYY. */
 export function parseExpiryDate(value: string): Date | null {

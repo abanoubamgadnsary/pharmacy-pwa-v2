@@ -89,6 +89,12 @@ export function stockInBoxes(drug: Drug): number {
   return drug.stock / getStripsPerBox(drug);
 }
 
+/** Estimated retail value of on-hand stock, using the configured box/strip prices. */
+export function getStockRetailValue(drug: Drug): number {
+  const { boxes, strips } = splitStock(drug);
+  return boxes * getBoxPrice(drug) + strips * getStripPrice(drug);
+}
+
 /** True when stock is at or below `thresholdBoxes` boxes (out of stock counts as low). */
 export function isLowStock(
   drug: Drug,
