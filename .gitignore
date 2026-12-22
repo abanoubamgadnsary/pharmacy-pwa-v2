@@ -28,6 +28,8 @@ dev-dist
 .env
 .env.local
 .env.production
+license-server/licenses.json
+license-server/licenses.json.*.tmp
 
 # Build files
 build

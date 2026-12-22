@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { UpdatePrompt } from './components/UpdatePrompt';
+import { LicenseGate } from './components/LicenseGate';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Layout }             from './components/Layout';
 import { AuthGate }           from './components/AuthGate';
@@ -124,19 +125,21 @@ function App() {
     <LanguageProvider>
       <ThemeProvider>
         <AuthProvider>
-          <UpdatePrompt />
-          <DbResetNotice />
-          {appState === 'checking' && (
-            <div className="min-h-screen flex items-center justify-center bg-emerald-50">
-              <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-            </div>
-          )}
+          <LicenseGate>
+            <UpdatePrompt />
+            <DbResetNotice />
+            {appState === 'checking' && (
+              <div className="min-h-screen flex items-center justify-center bg-emerald-50">
+                <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            )}
 
-          {appState === 'need_catalog' && (
-            <CatalogInitializer onDone={() => setAppState('ready')} />
-          )}
+            {appState === 'need_catalog' && (
+              <CatalogInitializer onDone={() => setAppState('ready')} />
+            )}
 
-          {appState === 'ready' && <AppRoutes />}
+            {appState === 'ready' && <AppRoutes />}
+          </LicenseGate>
         </AuthProvider>
       </ThemeProvider>
     </LanguageProvider>

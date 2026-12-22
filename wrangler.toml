@@ -1,0 +1,8 @@
+name = "medisol-pharmacy"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "./dist"
+
+[[d1_databases]]
+binding = "LICENSE_DB"
+database_name = "medisol-licenses"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

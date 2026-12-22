@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:catalog": "node scripts/build-catalog.cjs"
+    "build:catalog": "node scripts/build-catalog.cjs",
+    "license:server": "node license-server/server.mjs",
+    "license:code": "node license-server/issue-code.mjs"
   },
   "dependencies": {
     "date-fns": "^3.0.0",

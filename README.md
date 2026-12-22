@@ -298,6 +298,30 @@ pharmacy-pwa-v2/
 | **i18n غير مكتمل** | بعض الصفحات (Management, DrugForm) ما زالت بالإنجليزية |
 | **نشر متعدد الأجهزة** | النسخة الحالية جهاز واحد لكل صيدلية؛ راجع `DEPLOYMENT_DECISION.md` |
 
+## تفعيل النسخة التجريبية والمدفوعة على Cloudflare
+
+نسخة الإنتاج تستخدم Cloudflare Pages Functions وD1 حتى يعمل الموقع وAPI الترخيص على نفس الدومين، من دون خادم Node منفصل أو ملف بيانات محلي. ملفات الـ Functions في `functions/`، ومخطط قاعدة البيانات في `license-server/schema.sql`.
+
+1. أنشئ مشروع Cloudflare Pages من مستودع GitHub. اختر أمر البناء `npm run build` ومجلد النشر `dist`.
+2. أنشئ قاعدة D1 باسم `medisol-licenses`، ثم انسخ `database_id` إلى `wrangler.toml` بدل `REPLACE_WITH_D1_DATABASE_ID`.
+3. أنشئ الجداول بتشغيل `npx wrangler d1 execute medisol-licenses --remote --file=license-server/schema.sql`.
+4. اربط قاعدة D1 بخدمة Pages باستخدام binding اسمه `LICENSE_DB`، ثم أضف سر `LICENSE_ADMIN_KEY` في إعدادات المشروع (أو عبر `npx wrangler pages secret put LICENSE_ADMIN_KEY --project-name medisol-pharmacy`). لا تضع هذا المفتاح في متغير يبدأ بـ `VITE_`.
+5. انشر الموقع. لا يحتاج التطبيق إلى `VITE_LICENSE_API_URL` عند استخدام نفس الدومين.
+
+لإصدار كود تجربة 7 أيام من PowerShell:
+
+```powershell
+$env:LICENSE_ADMIN_KEY = 'نفس-المفتاح-السري-المحفوظ-في-Cloudflare'
+$env:LICENSE_SERVER_URL = 'https://اسم-المشروع.pages.dev'
+npm run license:code -- trial 7
+```
+
+ولكود مدفوع لمدة سنة استخدم `npm run license:code -- paid 365`. أرسل للعميل الكود الناتج فقط. يبدأ احتساب المدة عند التفعيل ويرتبط الكود بتثبيت المتصفح. التطبيق يتحقق عبر الإنترنت، ويقبل انقطاع الاتصال حتى 48 ساعة بعد آخر تحقق ناجح. انتهاء الترخيص لا يحذف بيانات الصيدلية. مسح بيانات المتصفح يغيّر معرّف التثبيت؛ الأكواد المستهلكة لا تُعاد تلقائيًا.
+
+Cloudflare Free يتضمن حاليًا حدودًا يومية للطلبات وD1؛ عند بلوغ الحد قد تفشل طلبات الترخيص إلى أن يُعاد ضبط الحد. راجع الحدود الحالية قبل استخدام الخدمة على نطاق واسع. خطة Vercel Hobby مخصصة للاستخدام الشخصي وغير التجاري، لذلك راجع خطة الاستضافة وشروطها قبل بيع التطبيق.
+
+> الترخيص في تطبيق PWA يرفع عائق إعادة الاستخدام العادية، لكنه ليس DRM غير قابل للتجاوز: الكود يعمل على جهاز العميل ويمكن تعديله تقنياً.
+
 ---
 
 ## التطوير — نصائح سريعة
