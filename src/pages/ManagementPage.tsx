@@ -14,6 +14,7 @@ import { useLang }       from '../contexts/LanguageContext';
 import { useAuth }       from '../contexts/AuthContext';
 import { UsersPanel }    from '../components/UsersPanel';
 import { automaticBackupConnected, automaticBackupSupported, connectAutomaticBackupFolder, writeAutomaticBackup } from '../services/automaticBackup';
+import { setAppUpdateBlocked } from '../utils/appUpdateSafety';
 
 type RestorePreview = { fileName: string; raw: string; drugs: number; sales: number; batches: number; invoices: number; returns: number };
 
@@ -30,6 +31,12 @@ export const ManagementPage: React.FC = () => {
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
   const [autoBackupConnected, setAutoBackupConnected] = useState(false);
   const [lastBackup, setLastBackup] = useState<Date | null>(() => lastBackupAt());
+
+  useEffect(() => {
+    setAppUpdateBlocked('management-dialog', Boolean(showDeleteConfirm || restorePreview));
+  }, [showDeleteConfirm, restorePreview]);
+
+  useEffect(() => () => setAppUpdateBlocked('management-dialog', false), []);
 
   useEffect(() => {
     void automaticBackupConnected().then(setAutoBackupConnected);

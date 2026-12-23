@@ -297,6 +297,8 @@ export const translations = {
     updateAvailable:          'A new version is ready',
     updateNow:                'Update now',
     updateLater:              'Later',
+    updateWaitingForSafeMoment: 'The update will install after your current work is finished.',
+    updateApplying:           'Installing the update…',
     backupReminder:           (days: number | null) =>
       days === null
         ? 'You have not exported a backup yet.'
@@ -757,6 +759,8 @@ export const translations = {
     updateAvailable:          'فيه إصدار جديد جاهز',
     updateNow:                'حدّث دلوقتي',
     updateLater:              'بعدين',
+    updateWaitingForSafeMoment: 'هيتم تثبيت التحديث بعد ما تخلص شغلك الحالي.',
+    updateApplying:           'جاري تثبيت التحديث…',
     backupReminder:           (days: number | null) =>
       days === null
         ? 'لسه ماعملتش نسخة احتياطية.'

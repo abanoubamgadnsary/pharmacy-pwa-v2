@@ -6,8 +6,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      // 'prompt': a new version is applied only when the user taps "Update" (see UpdatePrompt),
-      // so an automatic reload can never wipe a half-built cart.
+      // UpdatePrompt applies waiting versions automatically when no sale or form is in progress.
       registerType: 'prompt',
       includeAssets: ['pharmacy-icon.svg', 'mask-icon.svg', 'apple-touch-icon.png'],
       devOptions: {

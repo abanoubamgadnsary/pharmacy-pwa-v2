@@ -17,6 +17,7 @@ import { formatEgp }         from '../utils/format';
 import { db, Drug, DrugCatalog } from '../db';
 import { useLang }           from '../contexts/LanguageContext';
 import { useAuth }           from '../contexts/AuthContext';
+import { setAppUpdateBlocked } from '../utils/appUpdateSafety';
 import {
   getStripsPerBox,
   getUnitPrice,
@@ -84,6 +85,13 @@ export const SalesPage: React.FC = () => {
   const modalOpen = Boolean(
     unitPickerDrug || showScanner || quickAdd || showCatalog || completedReceipt,
   );
+
+  useEffect(() => {
+    const blocked = cart.length > 0 || modalOpen || completing;
+    setAppUpdateBlocked('sales', blocked);
+  }, [cart.length, modalOpen, completing]);
+
+  useEffect(() => () => setAppUpdateBlocked('sales', false), []);
 
   // Keep search input ready for immediate barcode scanning when no modal is open
   useEffect(() => {

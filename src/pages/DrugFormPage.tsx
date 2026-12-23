@@ -8,6 +8,7 @@ import { parseExpiryDate } from "../utils/expiry";
 import { lookupCatalogByBarcode } from "../services/catalogLoader";
 import { Drug, DrugCatalog } from "../db";
 import { useLang } from "../contexts/LanguageContext";
+import { setAppUpdateBlocked } from "../utils/appUpdateSafety";
 
 type FormState = {
   barcode: string;
@@ -59,6 +60,11 @@ export const DrugFormPage: React.FC = () => {
   const [scanStatus, setScanStatus] = useState<
     "idle" | "looking" | "found" | "notfound"
   >("idle");
+
+  useEffect(() => {
+    setAppUpdateBlocked("drug-form", true);
+    return () => setAppUpdateBlocked("drug-form", false);
+  }, []);
 
   const calcStripPrice = (priceStr: string, stripsStr: string): string => {
     const p = parseFloat(priceStr);

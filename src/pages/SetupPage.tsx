@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Package, Copy, Check } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLang } from '../contexts/LanguageContext';
@@ -6,6 +6,7 @@ import { PinPad } from '../components/PinPad';
 import { isValidPin } from '../utils/permissions';
 import { createRecoveryKey } from '../services/userService';
 import { formatRecoveryKey } from '../utils/recovery';
+import { setAppUpdateBlocked } from '../utils/appUpdateSafety';
 
 export const SetupPage: React.FC = () => {
   const { t, isRtl } = useLang();
@@ -19,6 +20,11 @@ export const SetupPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState('');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setAppUpdateBlocked('setup', true);
+    return () => setAppUpdateBlocked('setup', false);
+  }, []);
 
   const finish = async () => {
     if (pin !== confirmPin) {
