@@ -42,7 +42,6 @@ async function post(path: string, payload: unknown) {
 
 export async function checkLicense(): Promise<LicenseResult> {
   const current = readLicense();
-  if (!API_URL) return import.meta.env.DEV ? { status: 'active' } : { status: 'unavailable' };
   if (!current) return { status: 'unlicensed' };
   try {
     const result = await post('/v1/check', { licenseId: current.licenseId, installId: installId() });
