@@ -4,6 +4,7 @@ import { useLowStockThreshold } from "../hooks/useLowStockThreshold";
 import { getBatchExpiryAlerts, isExpired } from "../utils/expiry";
 import { BackupReminder } from "./BackupReminder";
 import { AutomaticBackup } from "./AutomaticBackup";
+import { LicenseExpiryBadge } from "./LicenseExpiryBadge";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -698,6 +699,8 @@ export const Layout: React.FC = () => {
             </div>
 
             <div className="ms-auto flex items-center gap-2">
+              <LicenseExpiryBadge />
+
               {/* Color Palette Switcher */}
               <div className="relative">
                 <button

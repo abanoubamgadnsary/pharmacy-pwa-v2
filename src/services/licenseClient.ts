@@ -25,6 +25,11 @@ function readLicense(): LicenseCache | null {
     return item && typeof item.licenseId === 'string' && typeof item.expiresAt === 'string' ? item : null;
   } catch { return null; }
 }
+
+export function getCachedLicense(): LicenseCache | null {
+  return readLicense();
+}
+
 function saveLicense(license: Omit<LicenseCache, 'lastCheckAt'> & { lastCheckAt?: number }): LicenseCache {
   const value: LicenseCache = { ...license, lastCheckAt: license.lastCheckAt ?? Date.now() };
   localStorage.setItem(LICENSE_KEY, JSON.stringify(value));
