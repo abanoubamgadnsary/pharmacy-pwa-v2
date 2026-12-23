@@ -6,3 +6,6 @@ pages_build_output_dir = "./dist"
 binding = "LICENSE_DB"
 database_name = "medisol-licenses"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+SKIP_DEPENDENCY_INSTALL = "1"
