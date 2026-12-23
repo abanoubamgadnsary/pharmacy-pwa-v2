@@ -5,7 +5,7 @@ pages_build_output_dir = "./dist"
 [[d1_databases]]
 binding = "LICENSE_DB"
 database_name = "medisol-licenses"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "f3951b1f-16cb-485e-bfe7-4db5ec3f9608"
 
 [vars]
 SKIP_DEPENDENCY_INSTALL = "1"
