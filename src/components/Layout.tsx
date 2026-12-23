@@ -145,14 +145,14 @@ export const Layout: React.FC = () => {
 
   const navItems = isManager
     ? [
-        { to: '/', icon: ShoppingCart, label: t.sales, end: true },
-        { to: '/inventory', icon: Package, label: t.inventory },
-        { to: '/reports', icon: FileText, label: t.reports },
-        { to: '/management', icon: Database, label: t.manage },
-      ]
+      { to: '/', icon: ShoppingCart, label: t.sales, end: true },
+      { to: '/inventory', icon: Package, label: t.inventory },
+      { to: '/reports', icon: FileText, label: t.reports },
+      { to: '/management', icon: Database, label: t.manage },
+    ]
     : [
-        { to: '/', icon: ShoppingCart, label: t.sales, end: true },
-      ];
+      { to: '/', icon: ShoppingCart, label: t.sales, end: true },
+    ];
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -210,7 +210,7 @@ export const Layout: React.FC = () => {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-bold tracking-widest text-white uppercase leading-none">
-              Easypharm
+              MEDISOL
             </p>
             <p className="text-[10px] mt-0.5" style={{ color: 'rgba(200,255,94,.55)' }}>
               Pharmacy POS
@@ -492,9 +492,8 @@ export const Layout: React.FC = () => {
                             key={p.id}
                             type="button"
                             onClick={() => setPalette(p.id)}
-                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] font-medium transition-all ${
-                              active ? 'bg-slate-50 shadow-sm' : 'border-slate-100 hover:bg-slate-50'
-                            }`}
+                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] font-medium transition-all ${active ? 'bg-slate-50 shadow-sm' : 'border-slate-100 hover:bg-slate-50'
+                              }`}
                             style={active ? { borderColor: p.preview } : undefined}
                           >
                             <span
